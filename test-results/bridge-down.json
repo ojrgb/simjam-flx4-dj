@@ -1,0 +1,145 @@
+{
+  "tested_at_utc": "2026-12-11T20:37:41+00:00",
+  "machine": "omer",
+  "service": "simjam-test",
+  "module": "hackathons:flx4-robot-dj",
+  "version": "0.1.4",
+  "bridge_before_reset": "DJ server process suspended; GET /state timed out",
+  "reset": {
+    "command": {
+      "command": "reset"
+    },
+    "result": {
+      "mode": "motion_only",
+      "reset": true
+    },
+    "physics_paused": true
+  },
+  "bridge_before_run": "DJ server process suspended; GET /state timed out",
+  "run": {
+    "command": {
+      "command": "run"
+    },
+    "result": {
+      "summary": "Verified physical handoff 1: A to B",
+      "passed": true,
+      "completed": 1,
+      "moves": [
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "low",
+          "deck": 1,
+          "firm_samples": 66,
+          "samples": 82
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.77,
+          "band": "low",
+          "deck": 2,
+          "firm_samples": 71,
+          "samples": 79
+        },
+        {
+          "action": "cut",
+          "angle_deg": 134.76,
+          "band": "high",
+          "deck": 1,
+          "firm_samples": 68,
+          "samples": 82
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.46,
+          "band": "high",
+          "deck": 2,
+          "firm_samples": 72,
+          "samples": 80
+        },
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "mid",
+          "deck": 1,
+          "firm_samples": 67,
+          "samples": 82
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.89,
+          "band": "mid",
+          "deck": 2,
+          "firm_samples": 71,
+          "samples": 79
+        }
+      ]
+    }
+  },
+  "status_matches_run": true,
+  "next_handoff": {
+    "summary": "Verified physical handoff 2: B to A",
+    "passed": true,
+    "completed": 2,
+    "moves": [
+      {
+        "action": "cut",
+        "angle_deg": 135,
+        "band": "low",
+        "deck": 2,
+        "firm_samples": 62,
+        "samples": 82
+      },
+      {
+        "action": "raise",
+        "angle_deg": 0.93,
+        "band": "low",
+        "deck": 1,
+        "firm_samples": 67,
+        "samples": 80
+      },
+      {
+        "action": "cut",
+        "angle_deg": 135,
+        "band": "high",
+        "deck": 2,
+        "firm_samples": 66,
+        "samples": 82
+      },
+      {
+        "action": "raise",
+        "angle_deg": 0.42,
+        "band": "high",
+        "deck": 1,
+        "firm_samples": 72,
+        "samples": 79
+      },
+      {
+        "action": "cut",
+        "angle_deg": 135,
+        "band": "mid",
+        "deck": 2,
+        "firm_samples": 74,
+        "samples": 82
+      },
+      {
+        "action": "raise",
+        "angle_deg": 0.53,
+        "band": "mid",
+        "deck": 1,
+        "firm_samples": 69,
+        "samples": 79
+      }
+    ]
+  },
+  "bridge_after_run": "DJ server process suspended; GET /state timed out",
+  "stop": {
+    "command": {
+      "command": "stop"
+    },
+    "paused": true,
+    "sim_time_before": 131.87399999990157,
+    "sim_time_after": 131.87399999990157
+  },
+  "bridge_restored": true
+}

@@ -21,3 +21,4 @@ Use the same **simjam-test** card. Reset homes both arms, centers deck A’s EQ,
 
 The first verified handoff returns `passed`, a summary and six measured EQ moves. The loop continues. Send `{"command":"status"}` for the latest result or add `"progress":true` for the current move. Send **`{"command":"stop"}`** to end the loop and pause physics. Reset again for a fresh start. For a silent rehearsal while the app is online, use `{"command":"reset","mode":"motion_only"}`.
 
+On `omer`, plain `reset` and `run` completed A → B → A with the DJ server suspended. Both handoffs passed all six EQ turns. [Bridge-down test results](test-results/bridge-down.json).
