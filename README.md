@@ -9,4 +9,4 @@ Using two URs to control a DDJ FLX-4 DJ controller.
 3. Send `{"command":"run"}`. Allow about a minute for the arms to perform one handoff. A successful result has `passed: true`, a summary and metrics for all six EQ turns. Each cut must reach MIDI zero, and each restored band must finish near the center detent. A missed grip, silent mix, incorrect track or playhead phase error over 30 ms fails the run. The result includes beat and phrase errors at launch and after each of the six turns.
 4. Send `{"command":"status"}`. After completion it returns the same result as `run`. Repeat steps 2–4 for a fresh trial. Leave viam-server and the DJ application online between trials. Physics pauses when the service finishes.
 
-The [DJ console](http://127.0.0.1:8765/) is on the machine hosting viam-server. 
+The [DJ console](http://127.0.0.1:8765/) is on the machine hosting viam-server. The [bundled DJ app](dj-app/) generates its demo tracks on first launch.

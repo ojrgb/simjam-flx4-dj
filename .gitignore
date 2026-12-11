@@ -9,3 +9,5 @@ build/
 .DS_Store
 dj-app/tracks/
 dj-app/artifacts/
+*.[mM][pP]3
+.pytest_cache/

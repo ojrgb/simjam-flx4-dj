@@ -1623,7 +1623,7 @@ function wireControls() {
       if (!Number.isNaN(idx) && idx >= 0 && idx < caps.length) chosenPath = caps[idx].path;
     }
     btn.disabled = true;
-    btn.textContent = "Bouncing…";
+    btn.textContent = "Exporting…";
     try {
       const res = await fetch("/capture/bounce", {
         method: "POST",
@@ -1632,12 +1632,14 @@ function wireControls() {
       });
       const out = await res.json();
       if (res.ok) {
-        appendEventLog(`Bounced ${out.duration_sec.toFixed(1)}s in ${out.render_elapsed_sec.toFixed(2)}s (${out.speedup_x}x) → ${out.wav_path}`);
+        appendEventLog(
+          `Exported ${out.duration_sec.toFixed(1)}s MP3 (${out.beat_count} beats, ${out.track_count} tracks, ${out.speedup_x}x) → ${out.export_dir}`
+        );
       } else {
-        appendEventLog(`Bounce error: ${out.detail || res.status}`, true);
+        appendEventLog(`Export error: ${out.detail || res.status}`, true);
       }
     } finally {
-      btn.textContent = "Bounce";
+      btn.textContent = "Export";
       btn.disabled = false;
     }
   });

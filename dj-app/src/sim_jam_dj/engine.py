@@ -230,6 +230,7 @@ class DJEngine:
 
         # Shared Pioneer FLX4 decoder (used by CoreMIDI AND manual test mode)
         self.decoder = PioneerFLX4Decoder()
+        self._audio_io_lock = threading.RLock()
 
         # Decks & Crossfader (standalone startup defaults: A fader up, B down, EQs flat, xfade center)
         self.decks: dict[str, DeckState] = {
@@ -343,17 +344,17 @@ class DJEngine:
     def enable_audio(self, device_id: int | None = None, *, offline_realtime: bool = False) -> dict[str, Any]:
         """Explicitly start the audio engine (CoreAudio OutputStream or offline real-time clock)."""
         pending_events: list[dict[str, Any]] = []
-        with self._lock:
-            if device_id is not None:
-                self._output_device_id = int(device_id)
-            self._stop_audio_locked()
-
-            if offline_realtime:
-                self._audio_backend = "offline"
-                self._offline_stop.clear()
-                self._audio_enabled = True
+        with self._audio_io_lock:
+            self._stop_audio()
+            with self._lock:
+                if device_id is not None:
+                    self._output_device_id = int(device_id)
+                self._audio_backend = "offline" if offline_realtime else "coreaudio"
                 self.anchor_audio_time_sec = self.audio_sample_index / float(self.sample_rate)
                 self.anchor_monotonic_sec = time.monotonic()
+
+            if offline_realtime:
+                self._offline_stop.clear()
 
                 def _offline_loop() -> None:
                     block_dur = self.block_size / float(self.sample_rate)
@@ -361,55 +362,51 @@ class DJEngine:
                     while not self._offline_stop.is_set():
                         self.render_block(self.block_size)
                         next_t += block_dur
-                        sleep_for = next_t - time.monotonic()
-                        if sleep_for > 0:
-                            self._offline_stop.wait(sleep_for)
+                        self._offline_stop.wait(max(0.0, next_t - time.monotonic()))
 
-                t = threading.Thread(target=_offline_loop, name="offline-audio-clock", daemon=True)
-                self._offline_thread = t
-                t.start()
+                self._offline_thread = threading.Thread(target=_offline_loop, name="offline-audio-clock", daemon=True)
+                self._offline_thread.start()
             else:
-                self._audio_backend = "coreaudio"
-                dev = self._output_device_id
-
                 def _callback(outdata: np.ndarray, frames: int, time_info: Any, status: sd.CallbackFlags) -> None:
                     if status.output_underflow:
                         self._underrun_count += 1
-                    rendered = self.render_block(frames)
-                    outdata[:] = rendered
+                    outdata[:] = self.render_block(frames)
 
                 stream = sd.OutputStream(
-                    samplerate=self.sample_rate,
-                    blocksize=self.block_size,
-                    device=dev,
-                    channels=CHANNELS,
-                    dtype="float32",
+                    samplerate=self.sample_rate, blocksize=self.block_size,
+                    device=self._output_device_id, channels=CHANNELS, dtype="float32",
                     callback=_callback,
                 )
-                self.anchor_audio_time_sec = self.audio_sample_index / float(self.sample_rate)
-                self.anchor_monotonic_sec = time.monotonic()
-                stream.start()
+                try:
+                    stream.start()
+                except Exception:
+                    stream.close()
+                    raise
                 self._stream = stream
-                self._audio_enabled = True
 
-            pending_events.append(
-                self._make_event_locked(
-                    "audio_status",
-                    {
-                        "enabled": True,
-                        "backend": self._audio_backend,
-                        "output_device_id": self._output_device_id,
-                        "output_device_name": self._get_output_device_name(self._output_device_id),
-                    },
+            with self._lock:
+                self._audio_enabled = True
+                pending_events.append(
+                    self._make_event_locked(
+                        "audio_status",
+                        {
+                            "enabled": True,
+                            "backend": self._audio_backend,
+                            "output_device_id": self._output_device_id,
+                            "output_device_name": self._get_output_device_name(self._output_device_id),
+                        },
+                    )
                 )
-            )
-            status_dict = self._audio_status_locked()
+                status_dict = self._audio_status_locked()
 
         self._dispatch_events(pending_events)
         return status_dict
 
-    def _stop_audio_locked(self) -> None:
-        self._audio_enabled = False
+    def _stop_audio(self) -> None:
+        # The caller holds _audio_io_lock. Stopping a stream waits for its last
+        # callback, which must be able to acquire the render lock.
+        with self._lock:
+            self._audio_enabled = False
         if self._stream is not None:
             try:
                 self._stream.stop()
@@ -419,37 +416,38 @@ class DJEngine:
             self._stream = None
         if self._offline_thread is not None:
             self._offline_stop.set()
-            self._offline_thread.join(timeout=2.0)
+            self._offline_thread.join()
             self._offline_thread = None
 
     def disable_audio(self) -> dict[str, Any]:
         pending_events: list[dict[str, Any]] = []
-        with self._lock:
-            self._stop_audio_locked()
-            pending_events.append(
-                self._make_event_locked(
-                    "audio_status",
-                    {
-                        "enabled": False,
-                        "backend": self._audio_backend,
-                        "output_device_id": self._output_device_id,
-                        "output_device_name": self._get_output_device_name(self._output_device_id),
-                    },
+        with self._audio_io_lock:
+            self._stop_audio()
+            with self._lock:
+                pending_events.append(
+                    self._make_event_locked(
+                        "audio_status",
+                        {
+                            "enabled": False,
+                            "backend": self._audio_backend,
+                            "output_device_id": self._output_device_id,
+                            "output_device_name": self._get_output_device_name(self._output_device_id),
+                        },
+                    )
                 )
-            )
-            status_dict = self._audio_status_locked()
+                status_dict = self._audio_status_locked()
         self._dispatch_events(pending_events)
         return status_dict
 
     def select_audio_output(self, device_id: int) -> dict[str, Any]:
-        with self._lock:
-            was_enabled = self._audio_enabled
-            was_offline = self._audio_backend == "offline"
-            self._output_device_id = int(device_id)
-        if was_enabled:
+        with self._audio_io_lock:
+            with self._lock:
+                was_enabled = self._audio_enabled
+                was_offline = self._audio_backend == "offline"
+                self._output_device_id = int(device_id)
+                if not was_enabled:
+                    return self._audio_status_locked()
             return self.enable_audio(device_id=device_id, offline_realtime=was_offline)
-        with self._lock:
-            return self._audio_status_locked()
 
     def estimate_audio_time_sec(self, monotonic_ts: float | None = None) -> float:
         """Map a host monotonic timestamp onto the authoritative audio clock."""

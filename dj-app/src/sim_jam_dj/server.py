@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .capture import list_saved_captures, render_capture_to_wav
+from .capture import list_saved_captures, list_saved_exports, render_capture_to_wav
 from .config import ARTIFACTS_DIR, DEFAULT_MIDI_PORT_NAME, DEFAULT_QUANTIZE_MODE
 from .engine import DJEngine, QuantizeMode
 from .midi_manager import CoreMidiManager
@@ -57,7 +57,10 @@ class CaptureBounceRequest(BaseModel):
     capture_path: str | None = None
     capture_data: dict[str, Any] | None = None
     output_wav_path: str | None = None
+    export_dir: str | None = None
     tail_sec: float = 0.0
+    export_mp3: bool = True
+    mp3_bitrate: str = "320k"
 
 
 class ImportPathRequest(BaseModel):
@@ -330,7 +333,15 @@ def create_app(
 
     @app.get("/capture/list")
     async def get_captures() -> dict[str, Any]:
-        return {"status": dj_engine.move_capture.status(), "captures": list_saved_captures()}
+        return {
+            "status": dj_engine.move_capture.status(),
+            "captures": list_saved_captures(),
+            "exports": list_saved_exports(),
+        }
+
+    @app.get("/capture/exports")
+    async def get_exports() -> dict[str, Any]:
+        return {"exports": list_saved_exports()}
 
     @app.post("/capture/bounce")
     async def bounce_capture(req: CaptureBounceRequest) -> dict[str, Any]:
@@ -351,9 +362,12 @@ def create_app(
                 req.output_wav_path,
                 library=dj_engine.library,
                 tail_sec=req.tail_sec,
+                export_dir=req.export_dir,
+                export_mp3=req.export_mp3,
+                mp3_bitrate=req.mp3_bitrate,
             )
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Offline bounce failed: {e}")
+            raise HTTPException(status_code=400, detail=f"Offline export failed: {e}")
 
     @app.get("/library")
     async def get_library() -> dict[str, Any]:
