@@ -1,0 +1,11 @@
+{
+  "$schema":"https://dl.viam.dev/module.schema.json",
+  "module_id":"hackathons:flx4-robot-dj",
+  "visibility":"public",
+  "url":"https://github.com/ojrgb/simjam-flx4-dj",
+  "description":"Two Lite 6 arms play a DJ set on an articulated DDJ-FLX4, scoring physical grasps and measured MIDI.",
+  "markdown_link":"README.md",
+  "models":[{"api":"rdk:service:generic","model":"hackathons:flx4-robot-dj:simjam-test","short_description":"Reset, perform and score a DJ handoff or a playlist.","markdown_link":"README.md"}],
+  "entrypoint":"dist/main",
+  "build":{"build":"./build.sh","setup":"./setup.sh","path":"dist/archive.tar.gz","arch":["linux/amd64","darwin/arm64"]}
+}

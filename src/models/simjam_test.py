@@ -1,0 +1,402 @@
+"""Viam generic service for a repeatable, sensor-verified FLX4 performance."""
+
+import asyncio
+import time
+from typing import ClassVar
+
+from viam.components.arm import Arm
+from viam.components.generic import Generic as GenericComponent
+from viam.components.gripper import Gripper
+from viam.components.sensor import Sensor
+from viam.resource.easy_resource import EasyResource
+from viam.resource.types import Model, ModelFamily
+from viam.services.generic import Generic
+from viam.utils import struct_to_dict
+
+from deck import BANDS, Deck, compatible, set_order
+from performer import HOME, Performer
+
+RESOURCES = {
+    "world": (GenericComponent, "sim-world"),
+    "sensor": (Sensor, "control-positions"),
+    "left_arm": (Arm, "left-lite6"),
+    "right_arm": (Arm, "right-lite6"),
+    "gripper": (Gripper, "left-gripper"),
+}
+
+
+class SimJamTest(Generic, EasyResource):
+    MODEL: ClassVar[Model] = Model(
+        ModelFamily("hackathons", "flx4-robot-dj"), "simjam-test"
+    )
+
+    @classmethod
+    def new(cls, config, dependencies):
+        instance = super().new(config, dependencies)
+        instance.lock = asyncio.Lock()
+        instance.last = None
+        instance.job = None
+        instance.ready = False
+        instance.progress = {}
+        instance.reconfigure(config, dependencies)
+        return instance
+
+    @classmethod
+    def validate_config(cls, config):
+        attrs = struct_to_dict(config.attributes)
+        return [attrs.get(key, default) for key, (_, default) in RESOURCES.items()], []
+
+    def reconfigure(self, config, dependencies):
+        if self.lock.locked():
+            raise RuntimeError("Cannot change the scene during a performance")
+        attrs = struct_to_dict(config.attributes)
+        handles = {
+            k: dependencies[cls.get_resource_name(attrs.get(k, default))]
+            for k, (cls, default) in RESOURCES.items()
+        }
+        old = getattr(self, "deck", None)
+        if old:
+            old.close()
+        self.world = handles["world"]
+        self.deck = Deck(
+            attrs.get("dj_url", "http://127.0.0.1:8765"),
+            attrs.get("midi_port", "Robot DJ Judge FLX4"),
+        )
+        self.performer = Performer(
+            {"left": handles["left_arm"], "right": handles["right_arm"]},
+            handles["gripper"],
+            handles["sensor"],
+            self.deck,
+        )
+        self.playlist = attrs.get("playlist", "Sim Jam Demo")
+        self.silent = bool(attrs.get("silent_audio", False))
+        self.ready = False
+
+    async def verify_deck(self, ch, field, expected):
+        letter = "AB"[ch - 1]
+        for _ in range(25):
+            state = await self.deck.state()
+            if state["decks"][letter][field] == expected:
+                return state
+            await asyncio.sleep(0.08)
+        actual = state["decks"][letter][field]
+        raise RuntimeError(
+            f"Deck {letter} {field}: expected {expected}, observed {actual}"
+        )
+
+    async def load(self, ch, track):
+        await self.deck.highlight(track)
+        await self.performer.press(ch, "load")
+        await self.verify_deck(ch, "loaded_track_id", track["id"])
+
+    async def reset(self, playlist=None):
+        self.ready = False
+        self.last = None
+        self.progress = {"stage": "reset"}
+        initial = await self.deck.state()
+        if initial["audio"]["recording"]["active"] or initial.get("capture", {}).get(
+            "active"
+        ):
+            raise RuntimeError("Finish the active DJ recording before resetting")
+        chosen = playlist or self.playlist
+        pl = next(
+            (
+                p
+                for p in initial["library"]["playlists"]
+                if chosen in (p["name"], p["id"])
+            ),
+            None,
+        )
+        if not pl:
+            raise ValueError(f"Playlist not available: {chosen}")
+        try:
+            await self.deck.connect()
+            await self.deck.request("/audio/disable", {})
+            await self.deck.request(
+                "/reset",
+                {"judged_mode": False, "quantize_mode": "beat", "preset": "test"},
+            )
+            await self.deck.request("/playlists/" + pl["id"] + "/select", {})
+            self.order = set_order((await self.deck.state())["library"]["tracks"])
+            self.playlist_name = pl["name"]
+            await self.world.do_command({"command": "reset"}, timeout=5)
+            await self.world.do_command({"command": "play"}, timeout=5)
+            await asyncio.sleep(0.25)
+            self.performer.pose.clear()
+            await self.performer.start_feedback()
+            for band, _, _ in BANDS:
+                await self.performer.turn(2, band, "cut")
+            await self.performer.move("left", HOME, 1.35)
+            await self.load(1, self.order[0])
+            state = await self.deck.state()
+            assert (
+                state["decks"]["A"]["transport"] == "paused"
+                and state["sync"]["sync_enabled"]
+            )
+            for band, _, _ in BANDS:
+                assert (
+                    abs(state["measured_midi"]["deck_a"]["eq_" + band]["raw"] - 8192)
+                    < 400
+                )
+                assert state["measured_midi"]["deck_b"]["eq_" + band]["raw"] <= 75
+            self.ready = True
+            return {"reset": True}
+        finally:
+            try:
+                await self.performer.stop_feedback()
+            finally:
+                await self.world.do_command({"command": "pause"}, timeout=5)
+                self.progress = {}
+
+    async def wait_while_parked(self, ch, position):
+        head = (await self.deck.state())["decks"]["AB"[ch - 1]]["playhead_sec"]
+        if position - head <= 5:
+            return await self.wait_for_head(ch, position)
+        await self.performer.stop_feedback()
+        await self.world.do_command({"command": "pause"}, timeout=5)
+        try:
+            await self.wait_for_head(ch, position)
+        finally:
+            await self.world.do_command({"command": "play"}, timeout=5)
+            await self.performer.start_feedback()
+
+    async def wait_for_head(self, ch, position):
+        letter = "AB"[ch - 1]
+        deadline = time.monotonic() + max(12, position + 10)
+        while time.monotonic() < deadline:
+            state = await self.deck.state()
+            self.peak = max(self.peak, state["meters"]["master"]["peak_linear"])
+            deck = state["decks"][letter]
+            if deck["transport"] != "playing":
+                raise RuntimeError(f"Deck {letter} stopped before its transition")
+            remaining = position - deck["playhead_sec"]
+            if remaining <= 0:
+                return
+            await asyncio.sleep(min(1.0, max(0.02, remaining * 0.6)))
+        raise TimeoutError("Audio playhead did not reach the transition")
+
+    async def handoff(self, index, pace):
+        src, dst = self.order[index : index + 2]
+        a, b = (1, 2) if index % 2 == 0 else (2, 1)
+        la, lb = "AB"[a - 1], "AB"[b - 1]
+        self.progress.update(
+            stage="load",
+            outgoing=src["title"],
+            incoming=dst["title"],
+            transition=index + 1,
+        )
+        await self.load(b, dst)
+        state = await self.deck.state()
+        if state["decks"][la]["transport"] != "playing":
+            raise RuntimeError("Outgoing deck stopped while loading the incoming track")
+        head = state["decks"][la]["playhead_sec"]
+        beat = 60 / src["bpm"]
+        bar = beat * src["beats_per_bar"]
+        last_safe = src["duration_sec"] - 40
+        sections = [
+            s
+            for s in src.get("sections", [])
+            if s["type"] in ("break", "outro")
+            and head + 10 < s["start_sec"] < last_safe
+        ]
+        sections.sort(
+            key=lambda s: (
+                pace == "play_through" and s["start_sec"] < 0.5 * src["duration_sec"],
+                s["start_sec"],
+            )
+        )
+        target = (
+            max(head + 12, min(src["duration_sec"] * 0.63, last_safe))
+            if pace == "play_through"
+            else head + 12
+        )
+        boundary = (
+            sections[0]["start_sec"]
+            if sections
+            else src["first_downbeat_sec"]
+            + bar * int((target - src["first_downbeat_sec"]) / bar + 1)
+        )
+        preroll = 12.0
+        seek = max(0, boundary - preroll)
+        if pace == "showcase" and seek > head:
+            await self.deck.request("/decks/" + la + "/seek", {"position_sec": seek})
+        body = next((s for s in dst.get("sections", []) if s["type"] == "body"), None)
+        cue = max(
+            dst.get("first_downbeat_sec", 0),
+            (body["start_sec"] if body else dst["entry_cue_sec"]) - 8 * 60 / dst["bpm"],
+        )
+        await self.deck.request("/decks/" + lb + "/seek", {"position_sec": cue})
+        self.progress["stage"] = "cue"
+        self.peak = 0.0
+        await self.wait_while_parked(a, max(0, boundary - 10))
+        await self.performer.press(b, "play")
+        state = await self.verify_deck(b, "transport", "playing")
+        if (
+            state["decks"][lb]["loaded_track_id"] != dst["id"]
+            or not state["sync"]["sync_enabled"]
+        ):
+            raise RuntimeError("Incoming track or sync state changed during launch")
+        if (
+            abs(
+                state["decks"][la]["effective_bpm"]
+                - state["decks"][lb]["effective_bpm"]
+            )
+            > 0.1
+        ):
+            raise RuntimeError("Deck tempos did not lock")
+        await self.wait_for_head(a, max(0, boundary - 3.4))
+        moves = []
+        for band, _, _ in BANDS:
+            self.progress["stage"] = "EQ " + band
+            moves.append(await self.performer.turn(a, band, "cut"))
+            moves.append(await self.performer.turn(b, band, "raise"))
+        await self.performer.move("left", HOME, 1.3)
+        await self.performer.press(a, "play")
+        state = await self.verify_deck(a, "transport", "paused")
+        if state["decks"][lb]["transport"] != "playing":
+            raise RuntimeError("Incoming deck stopped during handoff")
+        self.peak = max(self.peak, state["meters"]["master"]["peak_linear"])
+        if self.peak <= 1e-5:
+            raise RuntimeError("Both decks ran but the master bus was silent")
+        return {
+            "sampled_master_peak": self.peak,
+            "boundary_sec": boundary,
+            "from": src["title"],
+            "to": dst["title"],
+            "from_id": src["id"],
+            "to_id": dst["id"],
+            "incoming_deck": lb,
+            "compatible_key": compatible(src, dst),
+            "bpm": state["decks"][lb]["effective_bpm"],
+            "start_metrics": state["decks"][lb]["last_start_metrics"],
+            "moves": moves,
+        }
+
+    async def run_task(self):
+        return await self.performance(1, "showcase", False)
+
+    async def performance(self, count, pace, record):
+        started = time.monotonic()
+        result = {
+            "passed": False,
+            "summary": "Performance did not complete",
+            "metrics": {"handoffs": []},
+        }
+        metrics = result["metrics"]
+        recording = False
+        self.ready = False
+        try:
+            self.progress = {"stage": "start", "total": count, "completed": 0}
+            await self.world.do_command({"command": "play"}, timeout=5)
+            await self.performer.start_feedback()
+            await self.deck.request("/audio/enable", {"offline_realtime": self.silent})
+            if record:
+                await self.deck.request("/recording/start", {})
+                recording = True
+            await self.performer.press(1, "play")
+            await self.verify_deck(1, "transport", "playing")
+            for i in range(count):
+                metrics["handoffs"].append(await self.handoff(i, pace))
+                self.progress["completed"] = i + 1
+            last = 2 if count % 2 else 1
+            if pace == "play_through":
+                await self.wait_while_parked(
+                    last, max(0, self.order[count]["duration_sec"] - 7)
+                )
+            else:
+                await asyncio.sleep(1)
+            await self.performer.press(last, "play")
+            await self.verify_deck(last, "transport", "paused")
+            result.update(
+                passed=True,
+                summary=f"Completed {count} verified handoff(s) across {count + 1} tracks",
+            )
+        except Exception as exc:
+            result["summary"] = (
+                f"{self.progress.get('stage', 'start')}: {type(exc).__name__}: {exc}"
+            )
+        finally:
+            cleanup = []
+            if recording:
+                try:
+                    audio = await self.deck.request("/recording/stop", {})
+                    metrics["recording"] = {
+                        k: audio.get(k)
+                        for k in ("path", "duration_sec", "dropped_blocks")
+                    }
+                    if audio.get("dropped_blocks", 0) > 0:
+                        cleanup.append("audio recorder dropped blocks")
+                except Exception as exc:
+                    cleanup.append(str(exc))
+            for fn in (
+                lambda: self.deck.request("/audio/disable", {}),
+                self.performer.stop_feedback,
+                lambda: self.world.do_command({"command": "pause"}, timeout=5),
+            ):
+                try:
+                    await fn()
+                except Exception as exc:
+                    cleanup.append(str(exc))
+            if cleanup:
+                result["passed"] = False
+                result["summary"] += "; cleanup: " + "; ".join(cleanup)
+            metrics.update(
+                run_time_s=round(time.monotonic() - started, 2),
+                playlist=self.playlist_name,
+                pace=pace,
+            )
+            self.last = result
+            self.progress = {}
+        return result
+
+    async def do_command(self, command, **kwargs):
+        kind = command.get("command")
+        if kind == "status":
+            if self.progress:
+                return {"running": True, **self.progress}
+            return self.last or {"passed": None, "summary": "No run yet", "metrics": {}}
+        if self.lock.locked() or (self.job and not self.job.done()):
+            raise RuntimeError("A performance is already active")
+        async with self.lock:
+            if kind == "reset":
+                return await self.reset(command.get("playlist"))
+            if kind not in ("run", "run_set"):
+                raise ValueError("Use reset, run, status or run_set")
+            if not self.ready:
+                raise ValueError("Send reset before starting a performance")
+            count = (
+                1 if kind == "run" else command.get("transitions", len(self.order) - 1)
+            )
+            if (
+                isinstance(count, bool)
+                or not isinstance(count, (int, float))
+                or not float(count).is_integer()
+                or not 1 <= count < len(self.order)
+            ):
+                raise ValueError(
+                    "transitions must fit the selected playlist without repeats"
+                )
+            pace = command.get("pace", "showcase" if kind == "run" else "play_through")
+            if pace not in ("showcase", "play_through"):
+                raise ValueError("pace must be showcase or play_through")
+            if kind == "run_set":
+                self.ready = False
+                self.progress = {
+                    "stage": "starting",
+                    "total": int(count),
+                    "completed": 0,
+                }
+                self.job = asyncio.create_task(
+                    self.performance(
+                        int(count), pace, bool(command.get("record", True))
+                    )
+                )
+                return {"started": True, "transitions": int(count)}
+            return await self.run_task()
+
+    async def close(self):
+        if self.job and not self.job.done():
+            self.job.cancel()
+            await asyncio.gather(self.job, return_exceptions=True)
+        await self.performer.stop_feedback()
+        self.deck.close()

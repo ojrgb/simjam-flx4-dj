@@ -1,0 +1,256 @@
+{
+  "components": [
+    {
+      "api": "rdk:component:generic",
+      "attributes": {},
+      "model": "viam-labs:mujoco-sim:world",
+      "name": "sim-world"
+    },
+    {
+      "api": "rdk:component:generic",
+      "attributes": {
+        "mjcf": "${packages.archive.flx4-dj-scene}/mujoco/ddj_flx4.xml",
+        "world": "sim-world"
+      },
+      "frame": {
+        "parent": "world",
+        "translation": {
+          "x": 0,
+          "y": 0,
+          "z": 900
+        }
+      },
+      "model": "viam-labs:mujoco-sim:scene",
+      "name": "console"
+    },
+    {
+      "api": "rdk:component:sensor",
+      "attributes": {
+        "source": "console",
+        "world": "sim-world"
+      },
+      "depends_on": [
+        "console"
+      ],
+      "model": "viam-labs:mujoco-sim:sensor",
+      "name": "control-positions"
+    },
+    {
+      "api": "rdk:component:camera",
+      "attributes": {
+        "fov_deg": 49,
+        "height": 600,
+        "near_m": 0.003,
+        "width": 960,
+        "world": "sim-world"
+      },
+      "frame": {
+        "orientation": {
+          "type": "quaternion",
+          "value": {
+            "W": -0.13951827133052594,
+            "X": 0.9902194968616513,
+            "Y": 0,
+            "Z": 0
+          }
+        },
+        "parent": "world",
+        "translation": {
+          "x": 0,
+          "y": -115,
+          "z": 1335
+        }
+      },
+      "model": "viam-labs:mujoco-sim:camera",
+      "name": "fader-cam"
+    },
+    {
+      "api": "rdk:component:camera",
+      "attributes": {
+        "fov_deg": 47,
+        "height": 500,
+        "near_m": 0.003,
+        "width": 800,
+        "world": "sim-world"
+      },
+      "frame": {
+        "orientation": {
+          "type": "quaternion",
+          "value": {
+            "W": -0.09536382077203509,
+            "X": 0.14287416586488783,
+            "Y": 0.8193797329162039,
+            "Z": -0.5469091036930562
+          }
+        },
+        "parent": "world",
+        "translation": {
+          "x": 660,
+          "y": 1780,
+          "z": 1710
+        }
+      },
+      "model": "viam-labs:mujoco-sim:camera",
+      "name": "scene-cam"
+    },
+    {
+      "api": "rdk:component:arm",
+      "attributes": {
+        "flange_offset": {
+          "orientation": {
+            "o_x": 0,
+            "o_y": 0,
+            "o_z": 1,
+            "theta": 180
+          }
+        },
+        "kinematics_url": "ufactory_lite6/lite6_kinematics.json",
+        "max_joint_deg_s": 180,
+        "max_joint_deg_s2": 1100,
+        "mjcf": "ufactory_lite6/lite6_gripper_narrow.xml",
+        "world": "sim-world"
+      },
+      "frame": {
+        "orientation": {
+          "type": "ov_degrees",
+          "value": {
+            "th": 70,
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        },
+        "parent": "world",
+        "translation": {
+          "x": -200,
+          "y": -213,
+          "z": 900
+        }
+      },
+      "model": "viam-labs:mujoco-sim:arm",
+      "name": "left-lite6"
+    },
+    {
+      "api": "rdk:component:gripper",
+      "attributes": {
+        "arm": "left-lite6",
+        "grip_force_n": 8,
+        "sensorless": false,
+        "world": "sim-world"
+      },
+      "frame": {
+        "parent": "left-lite6",
+        "translation": {
+          "x": 0,
+          "y": 0,
+          "z": 81.1
+        }
+      },
+      "model": "viam-labs:mujoco-sim:gripper",
+      "name": "left-gripper"
+    },
+    {
+      "api": "rdk:component:arm",
+      "attributes": {
+        "asset": "lite6",
+        "max_joint_deg_s": 180,
+        "max_joint_deg_s2": 1100,
+        "world": "sim-world"
+      },
+      "frame": {
+        "orientation": {
+          "type": "ov_degrees",
+          "value": {
+            "th": 110,
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        },
+        "parent": "world",
+        "translation": {
+          "x": 200,
+          "y": -213,
+          "z": 900
+        }
+      },
+      "model": "viam-labs:mujoco-sim:arm",
+      "name": "right-lite6"
+    },
+    {
+      "api": "rdk:component:gripper",
+      "attributes": {
+        "arm": "right-lite6",
+        "sensorless": true,
+        "world": "sim-world"
+      },
+      "frame": {
+        "parent": "right-lite6",
+        "translation": {
+          "x": 0,
+          "y": 0,
+          "z": 81.1
+        }
+      },
+      "model": "viam-labs:mujoco-sim:gripper",
+      "name": "right-gripper"
+    },
+    {
+      "api": "rdk:component:generic",
+      "attributes": {
+        "mjcf": "${packages.archive.flx4-dj-scene}/dj-desk.xml",
+        "world": "sim-world"
+      },
+      "frame": {
+        "parent": "world",
+        "translation": {
+          "x": 0,
+          "y": 80,
+          "z": 900
+        }
+      },
+      "model": "viam-labs:mujoco-sim:scene",
+      "name": "dj-desk"
+    }
+  ],
+  "modules": [
+    {
+      "module_id": "viam-labs:mujoco-sim",
+      "name": "viam-labs_mujoco-sim",
+      "type": "registry",
+      "version": "latest"
+    },
+    {
+      "name": "flx4-robot-dj",
+      "type": "registry",
+      "module_id": "hackathons:flx4-robot-dj",
+      "version": "latest"
+    }
+  ],
+  "services": [
+    {
+      "name": "simjam-test",
+      "api": "rdk:service:generic",
+      "model": "hackathons:flx4-robot-dj:simjam-test",
+      "attributes": {
+        "playlist": "Shingo Nakamura - Only Silk 01",
+        "silent_audio": true
+      },
+      "depends_on": [
+        "sim-world",
+        "left-lite6",
+        "right-lite6",
+        "left-gripper",
+        "control-positions"
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "name": "flx4-dj-scene",
+      "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/flx4-dj-scene",
+      "version": "0.1.0",
+      "type": "archive"
+    }
+  ]
+}

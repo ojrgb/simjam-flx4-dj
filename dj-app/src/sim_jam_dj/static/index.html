@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sim Jam DJ</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Minimal Quiet Top Utility Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <h1>SIM JAM DJ</h1>
+        <span id="midiStatusBadge" class="badge">MIDI: …</span>
+        <span id="audioStatusBadge" class="badge">AUDIO: OFF</span>
+        <span id="syncStatusBadge" class="badge">SYNC 120.0</span>
+        <span id="clockCompactBadge" class="badge">0.0s</span>
+        <span id="judgedBadge" class="badge active-state" style="display:none;">JUDGED</span>
+        <span id="lastMidiReadout" class="mono muted" style="font-size:9.5px;margin-left:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+      </div>
+
+      <div class="toolbar-group">
+        <div class="seg-group" id="wfModeButtons" title="Waveform color mode">
+          <button data-wf-mode="3band" class="active">3Band</button>
+          <button data-wf-mode="rgb">RGB</button>
+          <button data-wf-mode="blue">Blue</button>
+        </div>
+        <div class="seg-group" title="Zoom (scroll wheel over waveform)">
+          <button id="wfZoomOutBtn">−</button>
+          <button id="wfZoomLabel" style="pointer-events:none;min-width:34px;color:var(--text);">1B</button>
+          <button id="wfZoomInBtn">+</button>
+        </div>
+        <select id="midiPortSelect" title="CoreMIDI Input"></select>
+        <button id="midiReconnectBtn" title="Reconnect CoreMIDI">↻</button>
+        <select id="audioOutputSelect" title="CoreAudio Output"></select>
+        <button id="enableAudioBtn" class="primary">Enable Audio</button>
+        <button id="recordWavBtn">WAV</button>
+        <button id="captureJsonBtn" title="Capture MIDI moves & actions to JSON">JSON</button>
+        <button id="bounceJsonBtn" title="Render WAV mix offline from captured JSON">Bounce</button>
+        <button id="manualModeBtn" class="active-toggle">Manual</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+    </header>
+
+    <!-- ROW 1: Two Zoomed Playing Waveforms Side-by-Side (1 Measure Zoom, Zero Overlay Pills) -->
+    <section class="playing-wf-row" id="playingWfRow">
+      <div class="surface-card wf-card">
+        <div class="wf-card-head">
+          <div class="wf-deck-title">
+            <span class="deck-idx">1</span>
+            <span class="wf-title-text" id="deckATitle">Empty</span>
+            <span class="wf-artist-text" id="deckAArtist"></span>
+          </div>
+          <div class="wf-meta-right">
+            <span id="deckASecPill" class="sec-pill" style="display:none;"></span>
+            <span id="deckAKeyPill" class="cam-pill" style="display:none;"></span>
+            <span id="deckABpm">-- BPM</span>
+            <span id="deckATransport" class="badge">EMPTY</span>
+          </div>
+        </div>
+        <canvas id="rbScrollA" class="play-wf-canvas"></canvas>
+      </div>
+
+      <div class="surface-card wf-card">
+        <div class="wf-card-head">
+          <div class="wf-deck-title">
+            <span class="deck-idx">2</span>
+            <span class="wf-title-text" id="deckBTitle">Empty</span>
+            <span class="wf-artist-text" id="deckBArtist"></span>
+          </div>
+          <div class="wf-meta-right">
+            <span id="deckBSecPill" class="sec-pill" style="display:none;"></span>
+            <span id="deckBKeyPill" class="cam-pill" style="display:none;"></span>
+            <span id="deckBBpm">-- BPM</span>
+            <span id="deckBTransport" class="badge">EMPTY</span>
+          </div>
+        </div>
+        <canvas id="rbScrollB" class="play-wf-canvas"></canvas>
+      </div>
+    </section>
+
+    <!-- ROW 2: Physical DDJ-FLX4 Hardware Surface (SVG Jog Wheels, Rotary Pots & Faders) -->
+    <section class="hardware-row">
+      <!-- Deck 1 Physical Platter & Transport -->
+      <div class="surface-card deck-hw-card">
+        <div class="jog-wrap" id="jogWrapA" data-deck="A" title="Jog Wheel 1 (drag horizontally to scrub in Manual mode)"></div>
+        <div class="deck-hw-controls">
+          <div class="deck-hw-meta">
+            <div class="deck-hw-stat-line">
+              <strong id="deckAPBB">P1·B1·b1</strong>
+              <span id="deckANextPhrase">Next --</span>
+            </div>
+            <div class="deck-hw-stat-line">
+              <span id="deckACueInfo">Cue 0.00s</span>
+              <span id="deckAOnset"></span>
+            </div>
+          </div>
+          <div class="hw-transport-cluster">
+            <button id="deckACueBtn" class="hw-round-btn manual-ctrl" title="CUE (90 0C)">CUE</button>
+            <button id="deckAPlayBtn" class="hw-round-btn play-btn manual-ctrl" title="PLAY / PAUSE (90 0B)">PLAY</button>
+            <button id="deckALoadBtn" class="hw-load-btn manual-ctrl" title="LOAD 1 (96 46)">LOAD 1</button>
+            <span id="deckALoadProt" class="badge" style="display:none;"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Center Physical 2-Ch Mixer (SVG Pots + Vertical Faders + Horizontal Crossfader) -->
+      <div class="surface-card mixer-hw-card">
+        <div class="mixer-top-grid">
+          <!-- CH 1 Rotary Pots (2x2: TRIM, HI, MID, LOW) -->
+          <div class="pot-bank">
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_trim_A" data-ctrl="trim" data-deck="A" data-default="8192" title="CH 1 Trim (drag up/down, double-click 12h)"></div>
+              <div class="pot-label-row"><span>TRIM</span><span id="val_trim_A">0dB</span></div>
+            </div>
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_eq_high_A" data-ctrl="eq_high" data-deck="A" data-default="8192" title="CH 1 HI EQ (drag up/down, double-click 12h)"></div>
+              <div class="pot-label-row"><span>HI</span><button class="pot-kill-dot manual-ctrl" data-set="eq_high" data-deck="A" data-val="0">K</button></div>
+            </div>
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_eq_mid_A" data-ctrl="eq_mid" data-deck="A" data-default="8192" title="CH 1 MID EQ"></div>
+              <div class="pot-label-row"><span>MID</span><button class="pot-kill-dot manual-ctrl" data-set="eq_mid" data-deck="A" data-val="0">K</button></div>
+            </div>
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_eq_low_A" data-ctrl="eq_low" data-deck="A" data-default="8192" title="CH 1 LOW EQ"></div>
+              <div class="pot-label-row"><span>LOW</span><button class="pot-kill-dot manual-ctrl" data-set="eq_low" data-deck="A" data-val="0">K</button></div>
+            </div>
+          </div>
+
+          <!-- CH 1 Vertical Hardware Fader -->
+          <div class="vfader-col">
+            <span class="vfader-head">CH 1</span>
+            <div class="vfader-svg-wrap" id="vfader_A" data-ctrl="channel_fader" data-deck="A" title="CH 1 Fader (B0 13/33)"></div>
+            <span class="vfader-val" id="valFaderA">16383</span>
+          </div>
+
+          <!-- Center Spine: Beat Phase & Minimal Master Meter -->
+          <div class="mixer-spine">
+            <div style="display:flex;flex-direction:column;align-items:center;gap:3px;">
+              <div class="spine-phase-dots" id="rbBeatsA">
+                <span class="rb-beat-box"></span><span class="rb-beat-box"></span><span class="rb-beat-box"></span><span class="rb-beat-box"></span>
+              </div>
+              <div class="rb-phase-meter">
+                <div class="rb-phase-centerline"></div>
+                <div class="rb-phase-needle" id="rbPhaseNeedle"></div>
+              </div>
+              <div class="spine-phase-dots" id="rbBeatsB">
+                <span class="rb-beat-box"></span><span class="rb-beat-box"></span><span class="rb-beat-box"></span><span class="rb-beat-box"></span>
+              </div>
+            </div>
+
+            <div class="master-vmeters">
+              <div class="vmeter-col">
+                <div class="vmeter-track"><div id="chAPostMeter" class="vmeter-fill"></div></div>
+                <span class="vmeter-lbl">1</span>
+              </div>
+              <div class="vmeter-col">
+                <div class="vmeter-track"><div id="masterMeter" class="vmeter-fill"></div></div>
+                <span class="vmeter-lbl">M</span>
+              </div>
+              <div class="vmeter-col">
+                <div class="vmeter-track"><div id="chBPostMeter" class="vmeter-fill"></div></div>
+                <span class="vmeter-lbl">2</span>
+              </div>
+            </div>
+            <span class="mono muted" id="masterMeterText" style="font-size:8px;">-inf</span>
+          </div>
+
+          <!-- CH 2 Vertical Hardware Fader -->
+          <div class="vfader-col">
+            <span class="vfader-head">CH 2</span>
+            <div class="vfader-svg-wrap" id="vfader_B" data-ctrl="channel_fader" data-deck="B" title="CH 2 Fader (B1 13/33)"></div>
+            <span class="vfader-val" id="valFaderB">0</span>
+          </div>
+
+          <!-- CH 2 Rotary Pots (2x2: TRIM, HI, MID, LOW) -->
+          <div class="pot-bank">
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_trim_B" data-ctrl="trim" data-deck="B" data-default="8192" title="CH 2 Trim (drag up/down, double-click 12h)"></div>
+              <div class="pot-label-row"><span>TRIM</span><span id="val_trim_B">0dB</span></div>
+            </div>
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_eq_high_B" data-ctrl="eq_high" data-deck="B" data-default="8192" title="CH 2 HI EQ"></div>
+              <div class="pot-label-row"><span>HI</span><button class="pot-kill-dot manual-ctrl" data-set="eq_high" data-deck="B" data-val="0">K</button></div>
+            </div>
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_eq_mid_B" data-ctrl="eq_mid" data-deck="B" data-default="8192" title="CH 2 MID EQ"></div>
+              <div class="pot-label-row"><span>MID</span><button class="pot-kill-dot manual-ctrl" data-set="eq_mid" data-deck="B" data-val="0">K</button></div>
+            </div>
+            <div class="pot-unit">
+              <div class="pot-svg-wrap" id="pot_eq_low_B" data-ctrl="eq_low" data-deck="B" data-default="8192" title="CH 2 LOW EQ"></div>
+              <div class="pot-label-row"><span>LOW</span><button class="pot-kill-dot manual-ctrl" data-set="eq_low" data-deck="B" data-val="0">K</button></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Horizontal Hardware Crossfader -->
+        <div class="xfader-bar">
+          <span class="mono muted" style="font-size:9px;font-weight:700;">XFAD</span>
+          <div class="hfader-svg-wrap" id="hfader_xfad" data-ctrl="crossfader" data-deck="" data-default="8192" title="Crossfader (B6 1F/3F, double-click center)"></div>
+          <button class="manual-ctrl" data-set="crossfader" data-deck="" data-val="8192" style="height:17px;padding:0 5px;font-size:8.5px;">CTR</button>
+        </div>
+      </div>
+
+      <!-- Deck 2 Physical Platter & Transport -->
+      <div class="surface-card deck-hw-card right-deck">
+        <div class="jog-wrap" id="jogWrapB" data-deck="B" title="Jog Wheel 2 (drag horizontally to scrub in Manual mode)"></div>
+        <div class="deck-hw-controls">
+          <div class="deck-hw-meta">
+            <div class="deck-hw-stat-line">
+              <strong id="deckBPBB">P1·B1·b1</strong>
+              <span id="deckBNextPhrase">Next --</span>
+            </div>
+            <div class="deck-hw-stat-line">
+              <span id="deckBCueInfo">Cue 0.00s</span>
+              <span id="deckBOnset"></span>
+            </div>
+          </div>
+          <div class="hw-transport-cluster" style="justify-content:flex-end;">
+            <span id="deckBLoadProt" class="badge" style="display:none;"></span>
+            <button id="deckBLoadBtn" class="hw-load-btn manual-ctrl" title="LOAD 2 (96 47)">LOAD 2</button>
+            <button id="deckBCueBtn" class="hw-round-btn manual-ctrl" title="CUE (91 0C)">CUE</button>
+            <button id="deckBPlayBtn" class="hw-round-btn play-btn manual-ctrl" title="PLAY / PAUSE (91 0B)">PLAY</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ROW 3: Two Full-Song Overview Waveforms Side-by-Side -->
+    <section class="overview-wf-row">
+      <div class="surface-card overview-card">
+        <canvas id="deckAOverview" class="overview-canvas" title="Click to seek (Manual mode)"></canvas>
+        <div class="overview-times">
+          <span id="deckAElapsed">00:00.0</span>
+          <span id="deckAPos">Cue 0.00s · φ 0.00</span>
+          <span id="deckARemain">-00:00.0</span>
+        </div>
+      </div>
+
+      <div class="surface-card overview-card">
+        <canvas id="deckBOverview" class="overview-canvas" title="Click to seek (Manual mode)"></canvas>
+        <div class="overview-times">
+          <span id="deckBElapsed">00:00.0</span>
+          <span id="deckBPos">Cue 0.00s · φ 0.00</span>
+          <span id="deckBRemain">-00:00.0</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ROW 4: Packed Playlist Sidebar + Camelot Harmonic Library + Quiet Event Log -->
+    <section class="bottom-grid">
+      <div class="card">
+        <div class="lib-header">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <strong style="font-size:11px;color:var(--text-strong);white-space:nowrap;"><span id="activePlaylistTitle">MEGAREX - SPD GAR 001</span> (<span id="libraryCount">0</span>)</strong>
+            <span id="harmonicHint" class="badge" style="display:none;"></span>
+          </div>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <div class="seg-group" id="plSortButtons" title="Playlist ordering">
+              <button data-sort-mode="camelot" class="active">Camelot</button>
+              <button data-sort-mode="manual">Manual</button>
+            </div>
+            <button id="browseUpBtn" class="manual-ctrl">▲ -1</button>
+            <button id="browseDownBtn" class="manual-ctrl">▼ +1</button>
+          </div>
+        </div>
+
+        <div class="lib-workspace">
+          <aside class="pl-sidebar">
+            <div class="pl-sidebar-head">
+              <span>Playlists</span>
+              <button id="newPlaylistBtn" title="Create new playlist">+</button>
+            </div>
+            <div id="playlistList" class="pl-list"></div>
+          </aside>
+
+          <div class="lib-scroll">
+            <table class="lib-table">
+              <thead>
+                <tr>
+                  <th style="width:82px;">Key</th>
+                  <th style="width:46px;">BPM</th>
+                  <th>Track</th>
+                  <th style="width:72px;">Form</th>
+                  <th style="width:42px;">Time</th>
+                  <th style="width:46px;">Cue</th>
+                  <th style="width:66px;"></th>
+                </tr>
+              </thead>
+              <tbody id="libraryBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <form id="importForm" class="import-form">
+          <span class="muted" style="font-weight:700;">+</span>
+          <input type="file" id="importFile" accept=".wav,.aiff,.aif,.flac,.mp3,.m4a,.ogg" required />
+          <input type="number" id="importBpm" value="120" step="0.1" min="40" max="240" style="width:60px;" title="BPM" />
+          <input type="number" id="importDownbeat" value="0" step="0.01" min="0" style="width:58px;" title="Downbeat (s)" />
+          <input type="number" id="importCue" value="0" step="0.01" min="0" style="width:58px;" title="Entry Cue (s)" />
+          <button type="submit">Import</button>
+          <span id="importStatus" class="mono muted"></span>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="lib-header">
+          <strong style="font-size:10.5px;color:var(--muted);">EVENTS (<span id="wsStatus">WS</span>)</strong>
+          <button id="clearLogBtn" style="height:19px;padding:0 6px;font-size:9.5px;">Clear</button>
+        </div>
+        <div id="eventLog" class="event-log"></div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
