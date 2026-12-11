@@ -48,10 +48,10 @@
         "orientation": {
           "type": "quaternion",
           "value": {
-            "W": -0.13951827133052594,
-            "X": 0.9902194968616513,
-            "Y": 0,
-            "Z": 0
+            "w": 1,
+            "x": 0,
+            "y": 0,
+            "z": 0
           }
         },
         "parent": "world",
@@ -77,10 +77,10 @@
         "orientation": {
           "type": "quaternion",
           "value": {
-            "W": -0.09536382077203509,
-            "X": 0.14287416586488783,
-            "Y": 0.8193797329162039,
-            "Z": -0.5469091036930562
+            "w": 1,
+            "x": 0,
+            "y": 0,
+            "z": 0
           }
         },
         "parent": "world",
@@ -273,7 +273,7 @@
       "api": "rdk:service:generic",
       "attributes": {
         "playlist": "Shingo Nakamura - Only Silk 01",
-        "silent_audio": true
+        "silent_audio": false
       },
       "depends_on": [
         "sim-world",
