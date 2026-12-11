@@ -41,6 +41,8 @@ const localControlRaw = {
 
 const waveformCache = new Map();
 const waveformInFlight = new Set();
+const decksToPaint = new Set();
+let deckFrame = null;
 
 const deckClockAnchor = {
   A: { trackId: null, playheadSec: 0, perfMs: performance.now(), playing: false, rate: 1.0, duration: 0 },
@@ -384,6 +386,9 @@ async function ensureWaveformLoaded(trackId) {
       phrases: raw.phrases || [],
       sections: raw.sections || [],
     });
+    for (const id of ["A", "B"]) {
+      if (latestState?.decks[id].loaded_track_id === trackId) requestDeckPaint(id);
+    }
   } catch (e) {
     console.error("waveform fetch error", e);
   } finally {
@@ -467,7 +472,7 @@ function updateClockAnchors(decks) {
       trackId: d.loaded_track_id,
       playheadSec: d.playhead_sec || 0,
       perfMs: now,
-      playing: !!d.playing,
+      playing: latestState.audio.enabled && d.playing,
       rate: d.playback_rate || 1.0,
       duration: d.duration_sec || 0,
     };
@@ -813,16 +818,22 @@ function updatePhaseStrip() {
   needle.style.left = `${50 + clamped * 92}%`;
 }
 
-function animationLoop() {
-  if (latestState) {
-    drawScrollingRekordboxLane("rbScrollA", "A");
-    drawScrollingRekordboxLane("rbScrollB", "B");
-    drawOverviewRekordbox("deckAOverview", "A");
-    drawOverviewRekordbox("deckBOverview", "B");
-    updateJogWheelFrame("A");
-    updateJogWheelFrame("B");
+function requestDeckPaint(...ids) {
+  for (const id of ids) decksToPaint.add(id);
+  if (!document.hidden && deckFrame === null) deckFrame = requestAnimationFrame(paintDecks);
+}
+
+function paintDecks() {
+  deckFrame = null;
+  if (!latestState || document.hidden) return;
+  for (const id of ["A", "B"]) {
+    if (!decksToPaint.has(id) && !deckClockAnchor[id].playing) continue;
+    drawScrollingRekordboxLane(`rbScroll${id}`, id);
+    drawOverviewRekordbox(`deck${id}Overview`, id);
+    updateJogWheelFrame(id);
   }
-  requestAnimationFrame(animationLoop);
+  decksToPaint.clear();
+  if (deckClockAnchor.A.playing || deckClockAnchor.B.playing) requestDeckPaint();
 }
 
 /* =====================================================================
@@ -1257,12 +1268,14 @@ function updateZoomLabel() {
 function applyFullState(state) {
   latestState = state;
   updateClockAnchors(state.decks);
+  if (document.hidden) return;
   renderTopStatus(state);
   renderDeck("A", state.decks.A);
   renderDeck("B", state.decks.B);
   renderMixer(state.measured_midi, state.applied_mixer, state.meters);
   renderLibrary(state.library);
   updatePhaseStrip();
+  requestDeckPaint("A", "B");
 }
 
 async function refreshFullState() {
@@ -1285,23 +1298,48 @@ function connectWebSocket() {
       return;
     }
     if (msg.type === "telemetry" && latestState) {
+      const previousDecks = latestState.decks;
+      const previousMeters = latestState.meters;
+      const previousCapture = latestState.capture;
       latestState.clock = { ...latestState.clock, ...msg.data.clock };
       latestState.sync = msg.data.sync;
       latestState.decks = msg.data.decks;
       latestState.meters = msg.data.meters;
       latestState.audio.recording = msg.data.recording;
-      if (msg.data.capture) {
-        latestState.capture = msg.data.capture;
-        const capBtn = document.getElementById("captureJsonBtn");
-        capBtn.textContent = msg.data.capture.active ? `■ JSON (${msg.data.capture.move_count})` : "JSON";
-        capBtn.className = msg.data.capture.active ? "recording" : "";
-      }
+      if (msg.data.capture) latestState.capture = msg.data.capture;
       updateClockAnchors(latestState.decks);
-      renderDeck("A", latestState.decks.A);
-      renderDeck("B", latestState.decks.B);
-      renderMixer(latestState.measured_midi, latestState.applied_mixer, latestState.meters);
-      document.getElementById("clockCompactBadge").textContent = `${latestState.clock.audio_time_sec.toFixed(1)}s`;
-      updatePhaseStrip();
+      if (document.hidden) return;
+
+      let updatePhase = false;
+      for (const id of ["A", "B"]) {
+        const before = previousDecks[id];
+        const deck = latestState.decks[id];
+        if (deckClockAnchor[id].playing || before.transport !== deck.transport ||
+            before.playhead_sec !== deck.playhead_sec || before.loaded_track_id !== deck.loaded_track_id) {
+          renderDeck(id, deck);
+          requestDeckPaint(id);
+          updatePhase = true;
+        }
+      }
+      if (updatePhase) updatePhaseStrip();
+
+      const meters = latestState.meters;
+      if (meters.deck_a.post_fader_rms_dbfs !== previousMeters.deck_a.post_fader_rms_dbfs ||
+          meters.deck_b.post_fader_rms_dbfs !== previousMeters.deck_b.post_fader_rms_dbfs ||
+          meters.master.rms_dbfs !== previousMeters.master.rms_dbfs) {
+        renderMixer(latestState.measured_midi, latestState.applied_mixer, meters);
+      }
+      const cap = latestState.capture;
+      if (cap && (cap.active !== previousCapture?.active || cap.move_count !== previousCapture?.move_count)) {
+        const capBtn = document.getElementById("captureJsonBtn");
+        capBtn.textContent = cap.active ? `■ JSON (${cap.move_count})` : "JSON";
+        capBtn.className = cap.active ? "recording" : "";
+      }
+      if (updatePhase || latestState.audio.recording.active || cap?.active) {
+        const clock = document.getElementById("clockCompactBadge");
+        const label = `${latestState.clock.audio_time_sec.toFixed(1)}s`;
+        if (clock.textContent !== label) clock.textContent = label;
+      }
       return;
     }
     if (msg.type !== "beat_tick") {
@@ -1315,19 +1353,29 @@ function connectWebSocket() {
   };
   ws.onclose = () => {
     statusEl.textContent = "RECONN";
+    for (const id of ["A", "B"]) deckClockAnchor[id].playing = false;
+    requestDeckPaint("A", "B");
     setTimeout(connectWebSocket, 1000);
   };
 }
 
 let lightRefreshPending = false;
+let lightRefreshQueued = false;
 async function refreshStateLight() {
-  if (lightRefreshPending) return;
+  if (lightRefreshPending) {
+    lightRefreshQueued = true;
+    return;
+  }
   lightRefreshPending = true;
   try {
     const res = await fetch("/state");
     applyFullState(await res.json());
   } finally {
     lightRefreshPending = false;
+    if (lightRefreshQueued) {
+      lightRefreshQueued = false;
+      refreshStateLight();
+    }
   }
 }
 
@@ -1516,12 +1564,14 @@ function wireControls() {
       wfColorMode = btn.dataset.wfMode;
       document.querySelectorAll("#wfModeButtons button").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
+      requestDeckPaint("A", "B");
     });
   });
 
   const changeZoom = (dir) => {
     zoomPresetIndex = Math.max(0, Math.min(ZOOM_BEATS_PRESETS.length - 1, zoomPresetIndex + dir));
     updateZoomLabel();
+    requestDeckPaint("A", "B");
   };
   document.getElementById("wfZoomInBtn").addEventListener("click", () => changeZoom(-1));
   document.getElementById("wfZoomOutBtn").addEventListener("click", () => changeZoom(+1));
@@ -1746,5 +1796,17 @@ window.addEventListener("DOMContentLoaded", async () => {
   updateZoomLabel();
   await refreshFullState();
   connectWebSocket();
-  requestAnimationFrame(animationLoop);
+  const sizes = new ResizeObserver(() => requestDeckPaint("A", "B"));
+  for (const id of ["rbScrollA", "rbScrollB", "deckAOverview", "deckBOverview"]) {
+    sizes.observe(document.getElementById(id));
+  }
+  window.addEventListener("resize", () => requestDeckPaint("A", "B"));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (deckFrame !== null) cancelAnimationFrame(deckFrame);
+      deckFrame = null;
+    } else if (latestState) {
+      applyFullState(latestState);
+    }
+  });
 });
