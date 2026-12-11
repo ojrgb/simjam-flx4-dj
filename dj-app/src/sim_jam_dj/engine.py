@@ -1247,6 +1247,12 @@ class DJEngine:
                 raise ValueError(f"Deck {deck_id} has no track loaded")
             pos = max(0.0, min(float(position_sec), max(0.0, deck.track.duration_sec - 0.01)))
             deck.playhead_samples = pos * float(self.sample_rate)
+            if self.grid_active and self.master_deck == deck_id and deck.transport == "playing":
+                # Keep future quantized starts on the audible master after a seek.
+                rate = self.master_bpm / deck.track.bpm if self.sync_enabled else 1.0
+                beat_zero = deck.track.first_downbeat_sec * self.sample_rate
+                self.grid_origin_sample = self.audio_sample_index - round((deck.playhead_samples - beat_zero) / rate)
+                self._last_emitted_beat_index = None
             deck.eq_dsp.reset()
             self.move_capture.record_action(
                 "seek",

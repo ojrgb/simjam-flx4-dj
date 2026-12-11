@@ -78,20 +78,22 @@ class Performer:
             pass
         self.pose[side] = list(target)
 
-    async def press(self, channel, kind):
+    async def press(self, channel, kind, before_stroke=None):
         side = "left" if channel == 1 else "right"
         pose = POSES[f"{channel}_{kind}"]
         if side == "left":
             await self.gripper.open(timeout=3)
         await self.move(side, pose["high"], 1.4)
         await self.move(side, pose["hover"], 0.5)
+        if before_stroke:
+            await before_stroke()
         await self.move(side, pose["press"], 0.32)
         await asyncio.sleep(0.09)
         await self.move(side, pose["hover"], 0.32)
         await self.move(side, pose["high"], 0.52)
         await self.move(side, HOME, 1.25)
 
-    async def turn(self, ch, band, mode, retry=True):
+    async def turn(self, ch, band, mode, retry=True, before_twist=None):
         pose = POSES[f"{ch}_{band}_{mode}"]
         stem = next(s for name, s, _ in BANDS if name == band)
         sensor_key = f"sens_jnt_Knob_EQ_{stem}_CH{ch}"
@@ -118,6 +120,8 @@ class Performer:
                 raise RuntimeError(
                     f"Opposing fingers did not grasp channel {ch} {band}"
                 )
+            if before_twist:
+                await before_twist()
             task = asyncio.create_task(
                 self.move("left", turn_end, max(0.45, 1.65 * abs(fraction)))
             )

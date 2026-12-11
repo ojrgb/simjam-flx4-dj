@@ -1,6 +1,7 @@
 """Viam generic service for a repeatable, sensor-verified FLX4 performance."""
 
 import asyncio
+import math
 import time
 from typing import ClassVar
 
@@ -74,7 +75,7 @@ class SimJamTest(Generic, EasyResource):
 
     async def verify_deck(self, ch, field, expected):
         letter = "AB"[ch - 1]
-        for _ in range(25):
+        for _ in range(125 if expected == "playing" else 25):
             state = await self.deck.state()
             if state["decks"][letter][field] == expected:
                 return state
@@ -114,7 +115,7 @@ class SimJamTest(Generic, EasyResource):
             await self.deck.request("/audio/disable", {})
             await self.deck.request(
                 "/reset",
-                {"judged_mode": False, "quantize_mode": "beat", "preset": "test"},
+                {"judged_mode": False, "quantize_mode": "phrase", "preset": "test"},
             )
             await self.deck.request("/playlists/" + pl["id"] + "/select", {})
             self.order = set_order((await self.deck.state())["library"]["tracks"])
@@ -216,20 +217,40 @@ class SimJamTest(Generic, EasyResource):
             else src["first_downbeat_sec"]
             + bar * int((target - src["first_downbeat_sec"]) / bar + 1)
         )
-        preroll = 12.0
+        phrase = bar * src["phrase_bars"]
+        first = src["first_downbeat_sec"]
+        boundary = (
+            first
+            + max(
+                round((boundary - first) / phrase),
+                math.ceil((head + 2 * phrase + 3 - first) / phrase),
+            )
+            * phrase
+        )
+        preroll = 2 * phrase + 4.0
         seek = max(0, boundary - preroll)
         if pace == "showcase" and seek > head:
             await self.deck.request("/decks/" + la + "/seek", {"position_sec": seek})
         body = next((s for s in dst.get("sections", []) if s["type"] == "body"), None)
-        cue = max(
-            dst.get("first_downbeat_sec", 0),
-            (body["start_sec"] if body else dst["entry_cue_sec"]) - 8 * 60 / dst["bpm"],
+        incoming_phrase = 60 / dst["bpm"] * dst["beats_per_bar"] * dst["phrase_bars"]
+        start = dst["first_downbeat_sec"]
+        body_start = body["start_sec"] if body else dst["entry_cue_sec"]
+        cue = (
+            start
+            + max(0, round((body_start - start) / incoming_phrase) - 1)
+            * incoming_phrase
         )
         await self.deck.request("/decks/" + lb + "/seek", {"position_sec": cue})
         self.progress["stage"] = "cue"
         self.peak = 0.0
-        await self.wait_while_parked(a, max(0, boundary - 10))
-        await self.performer.press(b, "play")
+        await self.wait_while_parked(a, max(0, boundary - preroll))
+        # Stage the Play finger before the previous phrase boundary. The DJ
+        # engine quantizes the physical button edge to that boundary.
+        await self.performer.press(
+            b,
+            "play",
+            before_stroke=lambda: self.wait_for_head(a, boundary - phrase - 0.85),
+        )
         state = await self.verify_deck(b, "transport", "playing")
         if (
             state["decks"][lb]["loaded_track_id"] != dst["id"]
@@ -244,12 +265,50 @@ class SimJamTest(Generic, EasyResource):
             > 0.1
         ):
             raise RuntimeError("Deck tempos did not lock")
-        await self.wait_for_head(a, max(0, boundary - 3.4))
+        sync_samples = []
+
+        def score_alignment(state):
+            outgoing, incoming = state["decks"][la], state["decks"][lb]
+            if outgoing["transport"] != "playing" or incoming["transport"] != "playing":
+                raise RuntimeError("A deck stopped before the EQ exchange finished")
+            if not state["sync"]["sync_enabled"]:
+                raise RuntimeError("Beat sync switched off")
+            length = src["beats_per_bar"] * src["phrase_bars"]
+            diff = outgoing["beat_total"] - incoming["beat_total"]
+            ms = 60000 / outgoing["effective_bpm"]
+            beat_err = abs((diff + 0.5) % 1 - 0.5) * ms
+            phrase_err = abs((diff + length / 2) % length - length / 2) * ms
+            sync_samples.append((beat_err, phrase_err))
+            if phrase_err > 30:
+                raise RuntimeError(
+                    f"Audio playhead alignment missed by {phrase_err:.1f} ms"
+                )
+
+        score_alignment(state)
+        timing = {}
+
+        async def start_twist():
+            current = await self.deck.state()
+            timing["grasp_ready_before_cue_s"] = round(
+                boundary - current["decks"][la]["playhead_sec"], 3
+            )
+            await self.wait_for_head(a, boundary)
+            now = await self.deck.state()
+            timing["wrist_command_after_cue_ms"] = round(
+                1000 * (now["decks"][la]["playhead_sec"] - boundary), 1
+            )
+
         moves = []
         for band, _, _ in BANDS:
             self.progress["stage"] = "EQ " + band
-            moves.append(await self.performer.turn(a, band, "cut"))
+            moves.append(
+                await self.performer.turn(
+                    a, band, "cut", before_twist=start_twist if band == "low" else None
+                )
+            )
+            score_alignment(await self.deck.state())
             moves.append(await self.performer.turn(b, band, "raise"))
+            score_alignment(await self.deck.state())
         await self.performer.move("left", HOME, 1.3)
         await self.performer.press(a, "play")
         state = await self.verify_deck(a, "transport", "paused")
@@ -259,6 +318,10 @@ class SimJamTest(Generic, EasyResource):
         if self.peak <= 1e-5:
             raise RuntimeError("Both decks ran but the master bus was silent")
         return {
+            "staging": timing,
+            "sync_observations": len(sync_samples),
+            "max_beat_error_ms": round(max(e[0] for e in sync_samples), 2),
+            "max_phrase_error_ms": round(max(e[1] for e in sync_samples), 2),
             "sampled_master_peak": self.peak,
             "boundary_sec": boundary,
             "from": src["title"],

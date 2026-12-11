@@ -211,6 +211,39 @@
       },
       "model": "viam-labs:mujoco-sim:scene",
       "name": "dj-desk"
+    },
+    {
+      "api": "rdk:component:camera",
+      "model": "viam-labs:mujoco-sim:camera",
+      "name": "grip-cam",
+      "attributes": {
+        "world": "sim-world",
+        "width": 800,
+        "height": 500,
+        "fov_deg": 28
+      },
+      "frame": {
+        "parent": "left-lite6",
+        "translation": {
+          "x": 110,
+          "y": 0,
+          "z": 40
+        },
+        "orientation": {
+          "type": "quaternion",
+          "value": {
+            "w": 0.5690576137020883,
+            "x": 0.41973018986925975,
+            "y": -0.41973018986925975,
+            "z": -0.5690576137020882
+          }
+        }
+      }
+    }
+  ],
+  "fragments": [
+    {
+      "id": "7cd2adb4-38a7-431b-a511-70176b5d9ede"
     }
   ],
   "modules": [
@@ -221,17 +254,23 @@
       "version": "latest"
     },
     {
+      "module_id": "hackathons:flx4-robot-dj",
       "name": "flx4-robot-dj",
       "type": "registry",
-      "module_id": "hackathons:flx4-robot-dj",
       "version": "latest"
+    }
+  ],
+  "packages": [
+    {
+      "name": "flx4-dj-scene",
+      "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/flx4-dj-scene",
+      "type": "archive",
+      "version": "0.1.0"
     }
   ],
   "services": [
     {
-      "name": "simjam-test",
       "api": "rdk:service:generic",
-      "model": "hackathons:flx4-robot-dj:simjam-test",
       "attributes": {
         "playlist": "Shingo Nakamura - Only Silk 01",
         "silent_audio": true
@@ -242,20 +281,9 @@
         "right-lite6",
         "left-gripper",
         "control-positions"
-      ]
-    }
-  ],
-  "packages": [
-    {
-      "name": "flx4-dj-scene",
-      "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/flx4-dj-scene",
-      "version": "0.1.0",
-      "type": "archive"
-    }
-  ],
-  "fragments": [
-    {
-      "id": "7cd2adb4-38a7-431b-a511-70176b5d9ede"
+      ],
+      "model": "hackathons:flx4-robot-dj:simjam-test",
+      "name": "simjam-test"
     }
   ]
 }
