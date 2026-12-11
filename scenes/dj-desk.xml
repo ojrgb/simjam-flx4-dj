@@ -1,0 +1,26 @@
+<mujoco model="DJ desk">
+  <compiler angle="radian"/>
+  <asset>
+    <material name="maple" rgba="0.72 0.49 0.29 1" specular="0.13" shininess="0.12"/>
+    <material name="charcoal" rgba="0.20 0.22 0.24 1" specular="0.25" shininess="0.25"/>
+    <material name="foot" rgba="0.10 0.11 0.12 1" specular="0.04"/>
+  </asset>
+  <!-- Origin is the center of the mounting surface. All sizes are half-extents in meters. -->
+  <worldbody>
+    <body name="desk">
+      <geom name="desktop" type="box" pos="0 0 -0.019" size="0.9 0.425 0.019" material="maple"/>
+      <geom name="front_apron" type="box" pos="0 -0.355 -0.068" size="0.807 0.018 0.030" material="charcoal"/>
+      <geom name="rear_apron" type="box" pos="0 0.355 -0.068" size="0.807 0.018 0.030" material="charcoal"/>
+      <geom name="left_apron" type="box" pos="-0.832 0 -0.068" size="0.018 0.330 0.030" material="charcoal"/>
+      <geom name="right_apron" type="box" pos="0.832 0 -0.068" size="0.018 0.330 0.030" material="charcoal"/>
+      <geom name="left_front_leg" type="box" pos="-0.832 -0.355 -0.463" size="0.025 0.025 0.425" material="charcoal"/>
+      <geom name="right_front_leg" type="box" pos="0.832 -0.355 -0.463" size="0.025 0.025 0.425" material="charcoal"/>
+      <geom name="left_rear_leg" type="box" pos="-0.832 0.355 -0.463" size="0.025 0.025 0.425" material="charcoal"/>
+      <geom name="right_rear_leg" type="box" pos="0.832 0.355 -0.463" size="0.025 0.025 0.425" material="charcoal"/>
+      <geom name="left_front_foot" type="box" pos="-0.832 -0.355 -0.894" size="0.028 0.028 0.006" material="foot"/>
+      <geom name="right_front_foot" type="box" pos="0.832 -0.355 -0.894" size="0.028 0.028 0.006" material="foot"/>
+      <geom name="left_rear_foot" type="box" pos="-0.832 0.355 -0.894" size="0.028 0.028 0.006" material="foot"/>
+      <geom name="right_rear_foot" type="box" pos="0.832 0.355 -0.894" size="0.028 0.028 0.006" material="foot"/>
+    </body>
+  </worldbody>
+</mujoco>
