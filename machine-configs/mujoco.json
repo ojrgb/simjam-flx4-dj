@@ -252,5 +252,10 @@
       "version": "0.1.0",
       "type": "archive"
     }
+  ],
+  "fragments": [
+    {
+      "id": "7cd2adb4-38a7-431b-a511-70176b5d9ede"
+    }
   ]
 }
