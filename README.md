@@ -4,6 +4,8 @@ Using two URs to control a DDJ FLX-4 DJ controller.
 
 The [published Viam module](https://app.viam.com/module/hackathons/flx4-robot-dj) runs the performance. To copy the setup to another Viam machine, paste the [machine JSON](machine-configs/mujoco.json) into its Configure tab in JSON mode.
 
+[Watch the Only Silk jog rewind preview](media/Only%20Silk%20-%20jog%20rewind%20preview.mp4).
+
 ## Judge a handoff on omer
 
 1. Open [omer in the Hackathons organization](https://app.viam.com/machine/459fc24f-c256-4f7e-8987-da2ad266e911/control?org=6d6c7293-bc67-43e4-9c8b-31c76aac27d3). On **Control**, open **simjam-test**, **scene-cam** for the desk, and **grip-cam** for a wrist-mounted side view of both fingertips. The 3D Scene also shows the arm's planning geometry.
@@ -19,4 +21,3 @@ Use the same **simjam-test** card. Reset homes both arms, centers deck A’s EQ,
 
 The first verified handoff returns `passed`, a summary and six measured EQ moves. The loop continues. Send `{"command":"status"}` for the latest result or add `"progress":true` for the current move. Send **`{"command":"stop"}`** to end the loop and pause physics. Reset again for a fresh start. For a silent rehearsal while the app is online, use `{"command":"reset","mode":"motion_only"}`.
 
-[Watch the Only Silk jog rewind preview](media/Only%20Silk%20-%20jog%20rewind%20preview.mp4).
