@@ -10,6 +10,9 @@ from urllib.request import Request, urlopen
 BANDS = (("low", "Low", 0x0F), ("high", "Hi", 0x07), ("mid", "Mid", 0x0B))
 
 
+BUTTON_THRESHOLDS = {"play": -0.0008, "load": -0.0006}
+
+
 class DJUnavailable(ConnectionError):
     """The DJ server could not be reached."""
 
@@ -117,8 +120,8 @@ class Deck:
             for _, stem, addr in BANDS:
                 cc(ch, addr, eq_value(readings[f"sens_jnt_Knob_EQ_{stem}_CH{n}"]))
             for typ, status, note, threshold in (
-                ("Play", 0x90 + ch, 0x0B, -0.0008),
-                ("Load", 0x96, 0x46 + ch, -0.0006),
+                ("Play", 0x90 + ch, 0x0B, BUTTON_THRESHOLDS["play"]),
+                ("Load", 0x96, 0x46 + ch, BUTTON_THRESHOLDS["load"]),
             ):
                 key = (ch, typ)
                 before = self.down.get(key, False)

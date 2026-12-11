@@ -8,7 +8,7 @@ from pathlib import Path
 
 from viam.components.arm import Arm
 
-from deck import BANDS
+from deck import BANDS, BUTTON_THRESHOLDS
 
 HOME = [0, 0, 90, 0, 90, 0]
 POSES = json.loads(Path(__file__).with_name("poses.json").read_text())
@@ -88,17 +88,38 @@ class Performer:
         await self.move(side, pose["hover"], 0.5)
         if before_stroke:
             await before_stroke()
-        await self.move(side, pose["press"], 0.32)
-        await asyncio.sleep(0.09)
+
+        async def stroke():
+            await self.move(side, pose["press"], 0.32)
+            await asyncio.sleep(0.09)
+            await self.move(side, pose["hover"], 0.32)
+
         if verify_button:
-            readings = await self.sensor.get_readings(timeout=3)
-            depth = readings[f"sens_jnt_Btn_{kind.title()}_D{channel}"]
-            threshold = -0.0008 if kind == "play" else -0.0006
-            if depth >= threshold:
+            key = f"sens_jnt_Btn_{kind.title()}_D{channel}"
+            threshold = BUTTON_THRESHOLDS[kind]
+            for _ in range(2):
+                deepest = 0.0
+                moving = asyncio.create_task(stroke())
+                try:
+                    while not moving.done():
+                        readings = await self.sensor.get_readings(timeout=3)
+                        deepest = min(deepest, readings[key])
+                        if deepest < threshold:
+                            break
+                        await asyncio.sleep(0.013)
+                    await moving
+                finally:
+                    if not moving.done():
+                        moving.cancel()
+                        await asyncio.gather(moving, return_exceptions=True)
+                if deepest < threshold:
+                    break
+            else:
                 raise RuntimeError(
-                    f"Deck {channel} {kind} only reached {depth * 1000:.2f} mm"
+                    f"Deck {channel} {kind} only reached {deepest * 1000:.2f} mm"
                 )
-        await self.move(side, pose["hover"], 0.32)
+        else:
+            await stroke()
         await self.move(side, pose["high"], 0.52)
         await self.move(side, HOME, 1.25)
 

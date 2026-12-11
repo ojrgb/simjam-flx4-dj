@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 from deck import DJUnavailable
 from models.simjam_test import SimJamTest
-from performer import HOME
+from performer import HOME, Performer
 
 
 class MotionOnlyTests(unittest.IsolatedAsyncioTestCase):
@@ -123,3 +123,25 @@ class MotionOnlyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, await self.command("status"))
         self.assertEqual(result["mode"], "motion_only")
         self.assertTrue((await self.command("pause"))["paused"])
+
+
+class ButtonStrokeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_spring_crosses_trigger_before_settling(self):
+        sensor = AsyncMock()
+        key = "sens_jnt_Btn_Play_D1"
+        samples = iter([0.0, -0.00085])
+        sensor.get_readings.side_effect = lambda **kwargs: {
+            key: next(samples, -0.00077)
+        }
+        robot = Performer({}, AsyncMock(), sensor, None)
+        robot.move = AsyncMock()
+        await robot.press(1, "play", verify_button=True)
+        self.assertEqual(sensor.get_readings.await_count, 2)
+
+    async def test_button_that_never_crosses_threshold_fails(self):
+        sensor = AsyncMock()
+        sensor.get_readings.return_value = {"sens_jnt_Btn_Play_D1": -0.00077}
+        robot = Performer({}, AsyncMock(), sensor, None)
+        robot.move = AsyncMock()
+        with self.assertRaisesRegex(RuntimeError, "only reached -0.77 mm"):
+            await robot.press(1, "play", verify_button=True)
