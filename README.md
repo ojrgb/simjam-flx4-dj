@@ -6,9 +6,11 @@ The [published Viam module](https://app.viam.com/module/hackathons/flx4-robot-dj
 
 [Watch the Only Silk jog rewind preview](media/Only%20Silk%20-%20jog%20rewind%20preview.mp4).
 
-Local DJ app with bridge included.
+Local DJ app with bridge included as well as physically modeled FLX-4 controller.
 
 <img width="1726" height="915" alt="image" src="https://github.com/user-attachments/assets/4b440360-3e98-4b6f-95e5-5b8a3c7180ef" />
+
+<img width="1191" height="716" alt="image" src="https://github.com/user-attachments/assets/8a89ec50-793e-4448-9306-2fa937a61008" />
 
 
 ## Judge a handoff on omer
