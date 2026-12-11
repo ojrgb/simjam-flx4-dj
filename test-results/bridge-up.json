@@ -1,0 +1,219 @@
+{
+  "time_utc": "2026-12-11T20:50:20+00:00",
+  "version": "0.1.5",
+  "machine": "omer",
+  "handoffs": [
+    {
+      "from": "Viridian",
+      "to": "Whither",
+      "incoming_deck": "B",
+      "solo_bars_requested": 4,
+      "solo_bars_played": 6.862,
+      "bpm": 128,
+      "max_phrase_error_ms": 0,
+      "max_beat_error_ms": 0,
+      "sync_observations": 7,
+      "sampled_master_peak": 0.216947,
+      "moves": [
+        {
+          "action": "cut",
+          "angle_deg": 134.79,
+          "band": "low",
+          "deck": 1,
+          "firm_samples": 64,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.79,
+          "band": "low",
+          "deck": 2,
+          "firm_samples": 65,
+          "midi": 8144,
+          "samples": 79
+        },
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "high",
+          "deck": 1,
+          "firm_samples": 68,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.3,
+          "band": "high",
+          "deck": 2,
+          "firm_samples": 73,
+          "midi": 8173,
+          "samples": 78
+        },
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "mid",
+          "deck": 1,
+          "firm_samples": 74,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.79,
+          "band": "mid",
+          "deck": 2,
+          "firm_samples": 68,
+          "midi": 8144,
+          "samples": 78
+        }
+      ]
+    },
+    {
+      "from": "Whither",
+      "to": "White Collar (Blood Groove & Kikis Remix)",
+      "incoming_deck": "A",
+      "solo_bars_requested": 4,
+      "solo_bars_played": 8.262,
+      "bpm": 128,
+      "max_phrase_error_ms": 0,
+      "max_beat_error_ms": 0,
+      "sync_observations": 7,
+      "sampled_master_peak": 0.223273,
+      "moves": [
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "low",
+          "deck": 2,
+          "firm_samples": 63,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.9,
+          "band": "low",
+          "deck": 1,
+          "firm_samples": 68,
+          "midi": 8137,
+          "samples": 78
+        },
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "high",
+          "deck": 2,
+          "firm_samples": 66,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.16,
+          "band": "high",
+          "deck": 1,
+          "firm_samples": 69,
+          "midi": 8182,
+          "samples": 78
+        },
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "mid",
+          "deck": 2,
+          "firm_samples": 74,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.76,
+          "band": "mid",
+          "deck": 1,
+          "firm_samples": 68,
+          "midi": 8146,
+          "samples": 78
+        }
+      ]
+    },
+    {
+      "from": "White Collar (Blood Groove & Kikis Remix)",
+      "to": "Science (Shingo Nakamura Remix)",
+      "incoming_deck": "B",
+      "solo_bars_requested": 4,
+      "solo_bars_played": 8.074,
+      "bpm": 128,
+      "max_phrase_error_ms": 0,
+      "max_beat_error_ms": 0,
+      "sync_observations": 7,
+      "sampled_master_peak": 0.233543,
+      "moves": [
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "low",
+          "deck": 1,
+          "firm_samples": 67,
+          "midi": 0,
+          "samples": 80
+        },
+        {
+          "action": "raise",
+          "angle_deg": 1.03,
+          "band": "low",
+          "deck": 2,
+          "firm_samples": 68,
+          "midi": 8129,
+          "samples": 78
+        },
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "high",
+          "deck": 1,
+          "firm_samples": 71,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.18,
+          "band": "high",
+          "deck": 2,
+          "firm_samples": 71,
+          "midi": 8181,
+          "samples": 78
+        },
+        {
+          "action": "cut",
+          "angle_deg": 135,
+          "band": "mid",
+          "deck": 1,
+          "firm_samples": 68,
+          "midi": 0,
+          "samples": 81
+        },
+        {
+          "action": "raise",
+          "angle_deg": 0.92,
+          "band": "mid",
+          "deck": 2,
+          "firm_samples": 68,
+          "midi": 8136,
+          "samples": 77
+        }
+      ]
+    }
+  ],
+  "stop": {
+    "physics_paused": true,
+    "audio_enabled": false,
+    "decks": {
+      "A": "paused",
+      "B": "paused"
+    }
+  }
+}

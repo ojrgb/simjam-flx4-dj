@@ -13,7 +13,7 @@ The [published Viam module](https://app.viam.com/module/hackathons/flx4-robot-dj
 3. Send `{"command":"run"}`. The arms keep mixing through the playlist, alternating decks and wrapping to the first track. The first handoff returns a score after about a minute while the next song keeps playing. A successful result has `passed: true`, a summary and metrics for all six EQ turns. Each cut must reach MIDI zero, and each restored band must finish near the center detent. A missed grip, silent mix, incorrect track or playhead phase error over 30 ms fails the run. The result includes beat and phrase errors at launch and after each of the six turns.
 4. Send `{"command":"status"}`. It returns the latest completed handoff. Add `"progress":true` to see the current move. Send **`{"command":"stop"}`** to end the set, stop audio and pause physics. Repeat from reset for a fresh trial.
 
-By default, each track plays solo for at least four bars before the next deck starts on a shared phrase boundary. Loading and staging happen during the music. To change the minimum, send e.g. `{"command":"run","solo_bars":8}`. Each handoff reports the measured `solo_bars_played`.
+By default, each track plays solo for at least four bars before the next deck starts on a shared phrase boundary. Loading and staging happen during the music. To change the minimum, send e.g. `{"command":"run","solo_bars":8}`. Each handoff reports the measured `solo_bars_played`. [View three consecutive handoffs on omer](test-results/bridge-up.json).
 
 The [DJ console](http://127.0.0.1:8765/) is on the machine hosting viam-server. The [bundled DJ app](dj-app/) generates its demo tracks on first launch.
 
