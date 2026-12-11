@@ -6,6 +6,11 @@ The [published Viam module](https://app.viam.com/module/hackathons/flx4-robot-dj
 
 [Watch the Only Silk jog rewind preview](media/Only%20Silk%20-%20jog%20rewind%20preview.mp4).
 
+Local DJ app with bridge included.
+
+<img width="1726" height="915" alt="image" src="https://github.com/user-attachments/assets/4b440360-3e98-4b6f-95e5-5b8a3c7180ef" />
+
+
 ## Judge a handoff on omer
 
 1. Open [omer in the Hackathons organization](https://app.viam.com/machine/459fc24f-c256-4f7e-8987-da2ad266e911/control?org=6d6c7293-bc67-43e4-9c8b-31c76aac27d3). On **Control**, open **simjam-test**, **scene-cam** for the desk, and **grip-cam** for a wrist-mounted side view of both fingertips. The 3D Scene also shows the arm's planning geometry.
