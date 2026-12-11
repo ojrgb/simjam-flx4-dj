@@ -1,10 +1,11 @@
 """Play one trajectory at a time and verify that the controller actually moved."""
 
 import asyncio
-from datetime import timedelta
 import json
 import math
+from datetime import timedelta
 from pathlib import Path
+
 from viam.components.arm import Arm
 
 from deck import BANDS
@@ -78,7 +79,7 @@ class Performer:
             pass
         self.pose[side] = list(target)
 
-    async def press(self, channel, kind, before_stroke=None):
+    async def press(self, channel, kind, before_stroke=None, *, verify_button=False):
         side = "left" if channel == 1 else "right"
         pose = POSES[f"{channel}_{kind}"]
         if side == "left":
@@ -89,11 +90,21 @@ class Performer:
             await before_stroke()
         await self.move(side, pose["press"], 0.32)
         await asyncio.sleep(0.09)
+        if verify_button:
+            readings = await self.sensor.get_readings(timeout=3)
+            depth = readings[f"sens_jnt_Btn_{kind.title()}_D{channel}"]
+            threshold = -0.0008 if kind == "play" else -0.0006
+            if depth >= threshold:
+                raise RuntimeError(
+                    f"Deck {channel} {kind} only reached {depth * 1000:.2f} mm"
+                )
         await self.move(side, pose["hover"], 0.32)
         await self.move(side, pose["high"], 0.52)
         await self.move(side, HOME, 1.25)
 
-    async def turn(self, ch, band, mode, retry=True, before_twist=None):
+    async def turn(
+        self, ch, band, mode, retry=True, before_twist=None, *, verify_midi=True
+    ):
         pose = POSES[f"{ch}_{band}_{mode}"]
         stem = next(s for name, s, _ in BANDS if name == band)
         sensor_key = f"sens_jnt_Knob_EQ_{stem}_CH{ch}"
@@ -148,27 +159,33 @@ class Performer:
             await self.gripper.open(timeout=3)
         await asyncio.sleep(0.2)
         await self.move("left", clear, 0.48)
-        measured = await self.sample()
-        angle = math.degrees(measured[f"sens_jnt_Knob_EQ_{stem}_CH{ch}"])
-        state = await self.deck.state()
-        name = "deck_a" if ch == 1 else "deck_b"
-        raw = state["measured_midi"][name]["eq_" + band]["raw"]
-        if not (
-            angle >= 134.5 and raw == 0
-            if mode == "cut"
-            else abs(angle) <= 6 and abs(raw - 8192) <= 400
-        ):
+        measured = await self.sensor.get_readings(timeout=4)
+        angle = math.degrees(measured[sensor_key])
+        reached = angle >= 134.5 if mode == "cut" else abs(angle) <= 6
+        midi = {}
+        if verify_midi:
+            self.deck.feedback(measured)
+            state = await self.deck.state()
+            name = "deck_a" if ch == 1 else "deck_b"
+            raw = state["measured_midi"][name]["eq_" + band]["raw"]
+            midi["midi"] = raw
+            reached = reached and (
+                raw == 0 if mode == "cut" else abs(raw - 8192) <= 400
+            )
+        if not reached:
             if retry:
-                return await self.turn(ch, band, mode, retry=False)
+                return await self.turn(
+                    ch, band, mode, retry=False, verify_midi=verify_midi
+                )
             raise RuntimeError(
-                f"Channel {ch} {band} {mode}: measured {angle:.2f} degrees, MIDI {raw}"
+                f"Channel {ch} {band} {mode}: {angle:.2f} degrees, MIDI {midi.get('midi', 'offline')}"
             )
         return {
             "deck": ch,
             "band": band,
             "action": mode,
             "angle_deg": round(angle, 2),
-            "midi": raw,
+            **midi,
             "firm_samples": sum(checks),
             "samples": len(checks),
         }

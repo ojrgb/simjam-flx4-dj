@@ -3,12 +3,15 @@
 import asyncio
 import json
 import math
+from http.client import IncompleteRead
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from urllib.error import HTTPError
-
-import rtmidi
 
 BANDS = (("low", "Low", 0x0F), ("high", "Hi", 0x07), ("mid", "Mid", 0x0B))
+
+
+class DJUnavailable(ConnectionError):
+    """The DJ server could not be reached."""
 
 
 def compatible(first, second):
@@ -53,7 +56,7 @@ class Deck:
         self.previous = {}
         self.down = {}
 
-    async def request(self, path, body=None):
+    async def request(self, path, body=None, *, timeout=12):
         def call():
             payload = json.dumps(body).encode() if body is not None else None
             request = Request(
@@ -62,20 +65,26 @@ class Deck:
                 headers={"Content-Type": "application/json"},
             )
             try:
-                with urlopen(request, timeout=12) as response:
+                with urlopen(request, timeout=timeout) as response:
                     return json.load(response)
             except HTTPError as exc:
+                if exc.code in (502, 503, 504):
+                    raise DJUnavailable(f"DJ app {path}: HTTP {exc.code}") from exc
                 raise RuntimeError(
                     f"DJ app {path}: {exc.code} {exc.read(300).decode()}"
                 ) from exc
+            except (URLError, TimeoutError, ConnectionError, IncompleteRead) as exc:
+                raise DJUnavailable(f"DJ app {path} unavailable: {exc}") from exc
 
         return await asyncio.to_thread(call)
 
-    async def state(self):
-        return await self.request("/state")
+    async def state(self, *, timeout=12):
+        return await self.request("/state", timeout=timeout)
 
     async def connect(self):
         if self.midi is None:
+            import rtmidi
+
             self.midi = rtmidi.MidiOut()
             self.midi.open_virtual_port(self.port)
         await self.request("/midi/select", {"port_name": self.port})

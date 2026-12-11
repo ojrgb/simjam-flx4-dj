@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+
 from viam.rpc.dial import DialOptions, dial
 from viam.services.generic.client import GenericClient
 
@@ -31,24 +32,40 @@ async def main(args):
                 cmd["playlist"] = args.playlist
             reset = await call(cmd)
             print(json.dumps(reset), flush=True)
-            if reset != {"reset": True}:
+            if not reset.get("reset"):
                 raise RuntimeError(reset)
             if args.set:
-                cmd = {"command": "run_set", "pace": args.pace, "record": True}
+                cmd = {"command": "run_set", "pace": args.pace, "record": args.set}
                 if args.transitions:
                     cmd["transitions"] = args.transitions
-                print(json.dumps(await call(cmd)), flush=True)
-                last = None
-                while True:
-                    await asyncio.sleep(2)
-                    result = await call({"command": "status"}, 10)
-                    if not result.get("running"):
-                        break
-                    if result != last:
-                        print(json.dumps(result), flush=True)
-                        last = result
             else:
-                result = await call({"command": "run"})
+                cmd = {"command": "run"}
+            try:
+                result = await call(cmd)
+            except asyncio.CancelledError:
+                await call({"command": "stop"})
+                raise
+            if result.get("started"):
+                print(json.dumps(result), flush=True)
+                last = None
+                try:
+                    while True:
+                        await asyncio.sleep(2)
+                        result = await call({"command": "status"}, 10)
+                        if not result.get("running"):
+                            break
+                        if result != last:
+                            print(json.dumps(result), flush=True)
+                            last = result
+                finally:
+                    if result.get("started") or result.get("running"):
+                        await call({"command": "stop"})
+            if result.get("mode") == "motion_only" and result.get("running"):
+                # The interactive demo loops. A judge trial ends after its first score.
+                await call({"command": "stop"})
+                if not result.get("passed"):
+                    raise RuntimeError(result["summary"])
+                result = await call({"command": "status"}, 10)
             status = await call({"command": "status"}, 10)
             print(
                 json.dumps(
