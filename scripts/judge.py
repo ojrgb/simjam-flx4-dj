@@ -60,7 +60,7 @@ async def main(args):
                 finally:
                     if result.get("started") or result.get("running"):
                         await call({"command": "stop"})
-            if result.get("mode") == "motion_only" and result.get("running"):
+            if cmd["command"] == "run" and result.get("running"):
                 # The interactive demo loops. A judge trial ends after its first score.
                 await call({"command": "stop"})
                 if not result.get("passed"):

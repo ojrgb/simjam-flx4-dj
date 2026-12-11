@@ -101,6 +101,27 @@ class Deck:
             await asyncio.sleep(0.1)
         raise RuntimeError(f"DJ app did not connect to {self.port}")
 
+    async def pause_transports(self):
+        # The operator stopped the performance. Audio and sensor feedback are
+        # already off, so pending launches cannot fire during teardown.
+        decks = (await self.state())["decks"]
+        active = [
+            letter
+            for letter in "AB"
+            if decks[letter]["transport"] in ("playing", "armed")
+        ]
+        for letter in active:
+            note_on = 0x90 + "AB".index(letter)
+            self.midi.send_message([note_on, 0x0B, 127])
+            self.midi.send_message([note_on, 0x0B, 0])
+        if active:
+            for _ in range(25):
+                decks = (await self.state())["decks"]
+                if all(decks[letter]["transport"] == "paused" for letter in active):
+                    return
+                await asyncio.sleep(0.08)
+            raise RuntimeError("DJ transports did not pause after stop")
+
     def close(self):
         if self.midi is not None:
             self.midi.close_port()

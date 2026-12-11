@@ -172,35 +172,47 @@ class SimJamTest(Generic, EasyResource):
             return {"reset": True, "mode": self.mode}
         return {"reset": True}
 
-    async def wait_while_parked(self, ch, position):
-        head = (await self.deck.state())["decks"]["AB"[ch - 1]]["playhead_sec"]
+    @staticmethod
+    def position(state, ch, audio_clock):
+        if audio_clock:
+            return state["clock"]["audio_time_sec"]
+        return state["decks"]["AB"[ch - 1]]["playhead_sec"]
+
+    async def wait_while_parked(self, ch, position, *, audio_clock=False):
+        state = await self.deck.state()
+        head = self.position(state, ch, audio_clock)
         if position - head <= 5:
-            return await self.wait_for_head(ch, position)
+            return await self.wait_for_head(ch, position, audio_clock=audio_clock)
         await self.performer.stop_feedback()
         await self.world.do_command({"command": "pause"}, timeout=5)
-        try:
-            await self.wait_for_head(ch, position)
-        finally:
-            await self.world.do_command({"command": "play"}, timeout=5)
-            await self.performer.start_feedback()
+        await self.wait_for_head(ch, position, audio_clock=audio_clock)
+        await self.world.do_command({"command": "play"}, timeout=5)
+        await self.performer.start_feedback()
 
-    async def wait_for_head(self, ch, position):
+    async def wait_for_head(self, ch, position, *, audio_clock=False):
         letter = "AB"[ch - 1]
-        deadline = time.monotonic() + max(12, position + 10)
+        last_position = None
+        deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
             state = await self.deck.state()
             self.peak = max(self.peak, state["meters"]["master"]["peak_linear"])
             deck = state["decks"][letter]
             if deck["transport"] != "playing":
                 raise RuntimeError(f"Deck {letter} stopped before its transition")
-            remaining = position - deck["playhead_sec"]
+            current = self.position(state, ch, audio_clock)
+            if last_position != current:
+                last_position = current
+                deadline = time.monotonic() + 12
+            remaining = position - current
             if remaining <= 0:
                 return
             await asyncio.sleep(min(1.0, max(0.02, remaining * 0.6)))
         raise TimeoutError("Audio playhead did not reach the transition")
 
-    async def handoff(self, index, pace):
-        src, dst = self.order[index : index + 2]
+    async def handoff(self, index, pace, solo_bars=4):
+        src = self.order[index % len(self.order)]
+        dst = self.order[(index + 1) % len(self.order)]
+        continuous = pace == "continuous"
         a, b = (1, 2) if index % 2 == 0 else (2, 1)
         la, lb = "AB"[a - 1], "AB"[b - 1]
         self.progress.update(
@@ -209,53 +221,86 @@ class SimJamTest(Generic, EasyResource):
             incoming=dst["title"],
             transition=index + 1,
         )
+        if continuous:
+            solo_start = (await self.deck.state())["clock"]["audio_time_sec"]
         await self.load(b, dst)
         state = await self.deck.state()
         if state["decks"][la]["transport"] != "playing":
             raise RuntimeError("Outgoing deck stopped while loading the incoming track")
-        head = state["decks"][la]["playhead_sec"]
-        beat = 60 / src["bpm"]
-        bar = beat * src["beats_per_bar"]
-        last_safe = src["duration_sec"] - 50
-        sections = [
-            s
-            for s in src.get("sections", [])
-            if s["type"] in ("break", "outro")
-            and head + 10 < s["start_sec"] < last_safe
-        ]
-        sections.sort(
-            key=lambda s: (
-                pace == "play_through" and s["start_sec"] < 0.5 * src["duration_sec"],
-                s["start_sec"],
+        if state["decks"][la]["loaded_track_id"] != src["id"]:
+            raise RuntimeError("Outgoing track changed before the handoff")
+        if continuous:
+            sync = state["sync"]
+            if not sync["sync_enabled"] or not sync["grid_active"]:
+                raise RuntimeError("The playing deck has no active sync grid")
+            beat = 60 / sync["master_bpm"]
+            bar = beat * src["beats_per_bar"]
+            phrase = bar * src["phrase_bars"]
+            first = sync["grid_origin_audio_time_sec"]
+            # Quantize launch to a phrase shared by both track grids. Stage the
+            # Play finger while the current song plays uninterrupted.
+            cue_beats = math.lcm(
+                int(src["beats_per_bar"] * src["phrase_bars"]),
+                int(dst["beats_per_bar"] * dst["phrase_bars"]),
             )
-        )
-        target = (
-            max(head + 12, min(src["duration_sec"] * 0.63, last_safe))
-            if pace == "play_through"
-            else head + 12
-        )
-        boundary = (
-            sections[0]["start_sec"]
-            if sections
-            else src["first_downbeat_sec"]
-            + bar * int((target - src["first_downbeat_sec"]) / bar + 1)
-        )
-        phrase = bar * src["phrase_bars"]
-        first = src["first_downbeat_sec"]
-        boundary = (
-            first
-            + max(
-                round((boundary - first) / phrase),
-                math.ceil((head + 2 * phrase + 3 - first) / phrase),
+            launch_period = beat * cue_beats
+            earliest = max(
+                solo_start + solo_bars * bar + 0.85,
+                state["clock"]["audio_time_sec"] + 3,
             )
-            * phrase
-        )
-        preroll = 2 * phrase + 4.0
-        seek = max(0, boundary - preroll)
-        if pace == "showcase" and seek > head:
-            await self.deck.request("/decks/" + la + "/seek", {"position_sec": seek})
+            launch = (
+                first + math.ceil((earliest - first) / launch_period) * launch_period
+            )
+            boundary = launch + phrase
+            park_until = launch - 4
+        else:
+            head = state["decks"][la]["playhead_sec"]
+            bar = 60 / src["bpm"] * src["beats_per_bar"]
+            cue_beats = dst["beats_per_bar"] * dst["phrase_bars"]
+            last_safe = src["duration_sec"] - 50
+            sections = [
+                s
+                for s in src.get("sections", [])
+                if s["type"] in ("break", "outro")
+                and head + 10 < s["start_sec"] < last_safe
+            ]
+            sections.sort(
+                key=lambda s: (
+                    pace == "play_through"
+                    and s["start_sec"] < 0.5 * src["duration_sec"],
+                    s["start_sec"],
+                )
+            )
+            target = (
+                max(head + 12, min(src["duration_sec"] * 0.63, last_safe))
+                if pace == "play_through"
+                else head + 12
+            )
+            boundary = (
+                sections[0]["start_sec"]
+                if sections
+                else src["first_downbeat_sec"]
+                + bar * int((target - src["first_downbeat_sec"]) / bar + 1)
+            )
+            phrase = bar * src["phrase_bars"]
+            first = src["first_downbeat_sec"]
+            boundary = (
+                first
+                + max(
+                    round((boundary - first) / phrase),
+                    math.ceil((head + 2 * phrase + 3 - first) / phrase),
+                )
+                * phrase
+            )
+            preroll = 2 * phrase + 4.0
+            seek = max(0, boundary - preroll)
+            if pace == "showcase" and seek > head:
+                await self.deck.request(
+                    "/decks/" + la + "/seek", {"position_sec": seek}
+                )
+            park_until = max(0, boundary - preroll)
         body = next((s for s in dst.get("sections", []) if s["type"] == "body"), None)
-        incoming_phrase = 60 / dst["bpm"] * dst["beats_per_bar"] * dst["phrase_bars"]
+        incoming_phrase = 60 / dst["bpm"] * cue_beats
         start = dst["first_downbeat_sec"]
         body_start = body["start_sec"] if body else dst["entry_cue_sec"]
         cue = (
@@ -264,15 +309,17 @@ class SimJamTest(Generic, EasyResource):
             * incoming_phrase
         )
         await self.deck.request("/decks/" + lb + "/seek", {"position_sec": cue})
-        self.progress["stage"] = "cue"
+        self.progress["stage"] = "solo playback" if continuous else "cue"
         self.peak = 0.0
-        await self.wait_while_parked(a, max(0, boundary - preroll))
+        await self.wait_while_parked(a, park_until, audio_clock=continuous)
         # Stage the Play finger before the previous phrase boundary. The DJ
         # engine quantizes the physical button edge to that boundary.
         await self.performer.press(
             b,
             "play",
-            before_stroke=lambda: self.wait_for_head(a, boundary - phrase - 0.85),
+            before_stroke=lambda: self.wait_for_head(
+                a, boundary - phrase - 0.85, audio_clock=continuous
+            ),
         )
         state = await self.verify_deck(b, "transport", "playing")
         if (
@@ -288,6 +335,19 @@ class SimJamTest(Generic, EasyResource):
             > 0.1
         ):
             raise RuntimeError("Deck tempos did not lock")
+        solo = {}
+        if continuous:
+            actual = state["decks"][lb]["last_start_metrics"][
+                "actual_start_audio_time_sec"
+            ]
+            boundary = actual + phrase
+            bars_played = (actual - solo_start) / bar
+            if bars_played + 0.001 < solo_bars:
+                raise RuntimeError(f"Deck {la} played only {bars_played:.2f} solo bars")
+            solo = {
+                "solo_bars_played": round(bars_played, 3),
+                "solo_bars_requested": solo_bars,
+            }
         sync_samples = []
 
         def score_alignment(state):
@@ -312,20 +372,22 @@ class SimJamTest(Generic, EasyResource):
 
         async def start_twist(band):
             current = await self.deck.state()
-            head = current["decks"][la]["playhead_sec"]
+            head = self.position(current, a, continuous)
             # Use the next reachable bar after the preceding pair of EQ turns.
             target = (
                 boundary
                 if band == "low"
                 else first + math.ceil((head - first + 0.05) / bar) * bar
             )
-            await self.wait_for_head(a, target)
+            await self.wait_for_head(a, target, audio_clock=continuous)
             now = await self.deck.state()
             timing[band] = {
-                "target_playhead_sec": target,
+                (
+                    "target_audio_time_sec" if continuous else "target_playhead_sec"
+                ): target,
                 "grasp_ready_before_cue_s": round(target - head, 3),
                 "wrist_command_after_cue_ms": round(
-                    1000 * (now["decks"][la]["playhead_sec"] - target), 1
+                    1000 * (self.position(now, a, continuous) - target), 1
                 ),
             }
 
@@ -354,7 +416,8 @@ class SimJamTest(Generic, EasyResource):
             "max_beat_error_ms": round(max(e[0] for e in sync_samples), 2),
             "max_phrase_error_ms": round(max(e[1] for e in sync_samples), 2),
             "sampled_master_peak": self.peak,
-            "boundary_sec": boundary,
+            ("boundary_audio_time_sec" if continuous else "boundary_sec"): boundary,
+            **solo,
             "from": src["title"],
             "to": dst["title"],
             "from_id": src["id"],
@@ -366,7 +429,7 @@ class SimJamTest(Generic, EasyResource):
             "moves": moves,
         }
 
-    async def performance(self, count, pace, record):
+    async def performance(self, count, pace, record, first=None, solo_bars=4):
         started = time.monotonic()
         result = {
             "passed": False,
@@ -375,20 +438,50 @@ class SimJamTest(Generic, EasyResource):
         }
         metrics = result["metrics"]
         recording = False
+        transports_active = False
         self.ready = False
         try:
-            self.progress = {"stage": "start", "total": count, "completed": 0}
+            self.progress = {
+                "stage": "start",
+                "mode": "dj_app",
+                "looping": count is None,
+                "completed": 0,
+            }
+            if count is not None:
+                self.progress["total"] = count
             await self.world.do_command({"command": "play"}, timeout=5)
             await self.performer.start_feedback()
             await self.deck.request("/audio/enable", {"offline_realtime": self.silent})
             if record:
                 await self.deck.request("/recording/start", {})
                 recording = True
+            transports_active = True
             await self.performer.press(1, "play")
             await self.verify_deck(1, "transport", "playing")
-            for i in range(count):
-                metrics["handoffs"].append(await self.handoff(i, pace))
-                self.progress["completed"] = i + 1
+            i = 0
+            while count is None or i < count:
+                handoff = await self.handoff(i, pace, solo_bars)
+                i += 1
+                self.progress["completed"] = i
+                if count is None:
+                    # Keep only the latest handoff throughout an indefinite set.
+                    metrics["handoffs"] = [handoff]
+                    self.last = {
+                        "mode": "dj_app",
+                        "running": True,
+                        "completed": i,
+                        "passed": True,
+                        "summary": f"Verified handoff {i}: {handoff['from']} to {handoff['to']}",
+                        "metrics": {
+                            "playlist": self.playlist_name,
+                            "pace": pace,
+                            "handoffs": [handoff],
+                        },
+                    }
+                    if not first.done():
+                        first.set_result(self.last)
+                else:
+                    metrics["handoffs"].append(handoff)
             last = 2 if count % 2 else 1
             if pace == "play_through":
                 await self.wait_while_parked(
@@ -398,11 +491,21 @@ class SimJamTest(Generic, EasyResource):
                 await asyncio.sleep(1)
             await self.performer.press(last, "play")
             await self.verify_deck(last, "transport", "paused")
+            transports_active = False
             result.update(
                 passed=True,
                 summary=f"Completed {count} verified handoff(s) across {count + 1} tracks",
             )
+        except asyncio.CancelledError:
+            completed = self.progress.get("completed", 0)
+            result.update(
+                passed=completed > 0,
+                stage="stopped",
+                summary=f"Stopped after {completed} verified handoff(s)",
+            )
+            raise
         except DJUnavailable:
+            transports_active = False
             raise
         except Exception as exc:
             result["summary"] = (
@@ -430,6 +533,11 @@ class SimJamTest(Generic, EasyResource):
                     await fn()
                 except Exception as exc:
                     cleanup.append(str(exc))
+            if transports_active:
+                try:
+                    await self.deck.pause_transports()
+                except Exception as exc:
+                    cleanup.append(str(exc))
             if cleanup:
                 result["passed"] = False
                 result["summary"] += "; cleanup: " + "; ".join(cleanup)
@@ -437,6 +545,11 @@ class SimJamTest(Generic, EasyResource):
                 run_time_s=round(time.monotonic() - started, 2),
                 playlist=self.playlist_name,
                 pace=pace,
+            )
+            result.update(
+                mode="dj_app",
+                running=False,
+                completed=self.progress.get("completed", 0),
             )
             self.last = result
             self.progress = {}
@@ -480,7 +593,7 @@ class SimJamTest(Generic, EasyResource):
                     "summary": f"Verified physical handoff {completed}: {'AB'[a - 1]} to {'AB'[b - 1]}",
                     "metrics": {"last_moves": moves},
                 }
-                if not first.done():
+                if first is not None and not first.done():
                     first.set_result(self.last)
         except Exception as exc:
             failure = f"{self.progress.get('stage')}: {exc}"
@@ -508,7 +621,12 @@ class SimJamTest(Generic, EasyResource):
         self.ready = False
         self.progress = {"mode": "motion_only", "stage": "start", "completed": 0}
         first = asyncio.get_running_loop().create_future()
-        self.job = asyncio.create_task(self.motion_loop(limit, first))
+        return self.start_job(self.motion_loop(limit, first), first)
+
+    def start_job(self, coroutine, first):
+        self.job = asyncio.create_task(coroutine)
+        if first is None:
+            return self.job
 
         def finished(task):
             # Stop can arrive before the worker's first instruction.
@@ -517,10 +635,10 @@ class SimJamTest(Generic, EasyResource):
                     self.last
                     if self.last and "passed" in self.last
                     else {
-                        "mode": "motion_only",
+                        "mode": self.mode,
                         "running": False,
                         "passed": False,
-                        "summary": "Stopped before the first physical handoff",
+                        "summary": "Stopped before the first handoff",
                         "metrics": {},
                     }
                 )
@@ -529,9 +647,9 @@ class SimJamTest(Generic, EasyResource):
         self.job.add_done_callback(finished)
         return first
 
-    async def run_task(self, count, pace, record, loop_if_offline):
+    async def run_task(self, count, pace, record, first, solo_bars):
         try:
-            return await self.performance(count, pace, record)
+            return await self.performance(count, pace, record, first, solo_bars)
         except DJUnavailable:
             try:
                 await self.reset(motion_only=True)
@@ -543,10 +661,9 @@ class SimJamTest(Generic, EasyResource):
                     "metrics": {},
                 }
                 return self.last
-            first = self.start_motion(None if loop_if_offline else count)
-            if loop_if_offline:
-                return await first
-            return {"started": True, **self.progress}
+            self.ready = False
+            self.progress = {"mode": "motion_only", "stage": "start", "completed": 0}
+            return await self.motion_loop(count, first)
 
     async def cancel_job(self):
         if self.job and not self.job.done():
@@ -558,9 +675,10 @@ class SimJamTest(Generic, EasyResource):
         kind = command.get("command")
         if kind == "status":
             if self.progress:
-                if self.progress.get("mode") == "motion_only" and self.progress.get(
-                    "completed"
-                ):
+                if (
+                    self.progress.get("looping")
+                    or self.progress.get("mode") == "motion_only"
+                ) and self.progress.get("completed"):
                     if not command.get("progress"):
                         return self.last
                     return {**self.last, **self.progress}
@@ -586,7 +704,9 @@ class SimJamTest(Generic, EasyResource):
                     }
                 return {"stopped": True, "paused": True, **self.last}
             if active:
-                if kind != "reset" or self.mode != "motion_only":
+                if kind != "reset" or not (
+                    self.mode == "motion_only" or self.progress.get("looping")
+                ):
                     raise RuntimeError("A performance is already active")
                 await self.cancel_job()
             if kind == "reset":
@@ -621,33 +741,45 @@ class SimJamTest(Generic, EasyResource):
         return await job
 
     def start_app_run(self, kind, command):
-        count = 1 if kind == "run" else command.get("transitions", len(self.order) - 1)
+        count = None
+        if kind == "run_set":
+            count = command.get("transitions", len(self.order) - 1)
+            if (
+                type(count) not in (int, float)
+                or not float(count).is_integer()
+                or not 1 <= count < len(self.order)
+            ):
+                raise ValueError(
+                    "transitions must fit the selected playlist without repeats"
+                )
+            count = int(count)
+        pace = command.get("pace", "continuous" if count is None else "play_through")
+        if pace not in ("continuous", "showcase", "play_through"):
+            raise ValueError("pace must be continuous, showcase or play_through")
+        solo_bars = command.get("solo_bars", 4)
         if (
-            type(count) not in (int, float)
-            or not float(count).is_integer()
-            or not 1 <= count < len(self.order)
+            type(solo_bars) not in (int, float)
+            or not float(solo_bars).is_integer()
+            or solo_bars < 1
         ):
-            raise ValueError(
-                "transitions must fit the selected playlist without repeats"
-            )
-        pace = command.get("pace", "showcase" if kind == "run" else "play_through")
-        if pace not in ("showcase", "play_through"):
-            raise ValueError("pace must be showcase or play_through")
+            raise ValueError("solo_bars must be a positive integer")
+        if "solo_bars" in command and pace != "continuous":
+            raise ValueError("solo_bars requires continuous pace")
         self.ready = False
-        self.progress = {
-            "stage": "starting",
-            "total": int(count),
-            "completed": 0,
-        }
-        self.job = asyncio.create_task(
+        self.progress = {"stage": "starting", "completed": 0, "looping": count is None}
+        if count is not None:
+            self.progress["total"] = count
+        first = asyncio.get_running_loop().create_future() if count is None else None
+        return self.start_job(
             self.run_task(
-                int(count),
+                count,
                 pace,
                 kind == "run_set" and bool(command.get("record", True)),
-                kind == "run",
-            )
+                first,
+                int(solo_bars),
+            ),
+            first,
         )
-        return self.job
 
     async def close(self):
         await self.cancel_job()
