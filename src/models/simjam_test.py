@@ -193,7 +193,7 @@ class SimJamTest(Generic, EasyResource):
         head = state["decks"][la]["playhead_sec"]
         beat = 60 / src["bpm"]
         bar = beat * src["beats_per_bar"]
-        last_safe = src["duration_sec"] - 40
+        last_safe = src["duration_sec"] - 50
         sections = [
             s
             for s in src.get("sections", [])
@@ -287,23 +287,31 @@ class SimJamTest(Generic, EasyResource):
         score_alignment(state)
         timing = {}
 
-        async def start_twist():
+        async def start_twist(band):
             current = await self.deck.state()
-            timing["grasp_ready_before_cue_s"] = round(
-                boundary - current["decks"][la]["playhead_sec"], 3
+            head = current["decks"][la]["playhead_sec"]
+            # Use the next reachable bar after the preceding pair of EQ turns.
+            target = (
+                boundary
+                if band == "low"
+                else first + math.ceil((head - first + 0.05) / bar) * bar
             )
-            await self.wait_for_head(a, boundary)
+            await self.wait_for_head(a, target)
             now = await self.deck.state()
-            timing["wrist_command_after_cue_ms"] = round(
-                1000 * (now["decks"][la]["playhead_sec"] - boundary), 1
-            )
+            timing[band] = {
+                "target_playhead_sec": target,
+                "grasp_ready_before_cue_s": round(target - head, 3),
+                "wrist_command_after_cue_ms": round(
+                    1000 * (now["decks"][la]["playhead_sec"] - target), 1
+                ),
+            }
 
         moves = []
         for band, _, _ in BANDS:
             self.progress["stage"] = "EQ " + band
             moves.append(
                 await self.performer.turn(
-                    a, band, "cut", before_twist=start_twist if band == "low" else None
+                    a, band, "cut", before_twist=lambda: start_twist(band)
                 )
             )
             score_alignment(await self.deck.state())

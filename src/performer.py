@@ -111,9 +111,12 @@ class Performer:
         await self.move("left", pose["grip"], 0.55)
         await self.gripper.grab(timeout=3)
         try:
-            for _ in range(12):
+            await asyncio.sleep(0.28)
+            consecutive = 0
+            for _ in range(24):
                 grasp = await self.gripper.is_holding_something(timeout=3)
-                if grasp.is_holding_something:
+                consecutive = consecutive + 1 if grasp.is_holding_something else 0
+                if consecutive >= 3:
                     break
                 await asyncio.sleep(0.05)
             else:
@@ -123,14 +126,14 @@ class Performer:
             if before_twist:
                 await before_twist()
             task = asyncio.create_task(
-                self.move("left", turn_end, max(0.45, 1.65 * abs(fraction)))
+                self.move("left", turn_end, max(0.45, 2.15 * abs(fraction)))
             )
             checks = []
             try:
                 while not task.done():
                     hold = await self.gripper.is_holding_something(timeout=3)
                     checks.append(bool(hold.is_holding_something))
-                    await asyncio.sleep(0.065)
+                    await asyncio.sleep(0.023)
                 await task
             finally:
                 if not task.done():
